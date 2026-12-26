@@ -1,0 +1,187 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="980" viewBox="0 0 1440 980" font-family="Segoe UI, Arial, Helvetica, sans-serif">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#0b0b0b"/>
+    </marker>
+    <marker id="arrow-sm" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#0b0b0b"/>
+    </marker>
+  </defs>
+
+  <!-- background -->
+  <rect width="1440" height="980" fill="#f2f1ec"/>
+
+  <!-- header -->
+  <rect x="50" y="38" width="26" height="3" fill="#ff3b00"/>
+  <text x="86" y="43" font-family="Consolas, monospace" font-size="13" letter-spacing="2.4" fill="#74726b">NIMBUSLAB · CLOUD HACKATHON 2026 · PROBLEM 1 · SYSTEM ARCHITECTURE</text>
+  <text x="50" y="100" font-size="48" font-weight="800" letter-spacing="-1.6" fill="#0b0b0b">Three managed layers. No server-side state.</text>
+  <text x="50" y="134" font-size="16.5" fill="#55534d">Browser SPA on Vercel · stateless Express API on Render · MongoDB Atlas for hosts, VMs and the append-only event log. Free tiers only.</text>
+  <text x="1390" y="43" text-anchor="end" font-family="Consolas, monospace" font-size="12" letter-spacing="1.6" fill="#74726b">GITHUB → VERCEL (frontend/) · RENDER (backend/) · ATLAS</text>
+  <line x1="50" y1="154" x2="1390" y2="154" stroke="#0b0b0b" stroke-width="1.5"/>
+
+  <!-- ============================ CLIENT ============================ -->
+  <g>
+    <rect x="50" y="186" width="300" height="560" fill="#ffffff" stroke="#0b0b0b" stroke-width="2"/>
+    <rect x="50" y="186" width="300" height="46" fill="#0b0b0b"/>
+    <text x="66" y="209" font-family="Consolas, monospace" font-size="12.5" font-weight="700" letter-spacing="1.6" fill="#f2f1ec">CLIENT · VERCEL HOBBY</text>
+    <text x="66" y="223" font-family="Consolas, monospace" font-size="10" letter-spacing="1.4" fill="#a3a198">PLATFORM AS A SERVICE (STATIC HOSTING)</text>
+
+    <text x="68" y="276" font-size="26" font-weight="800" letter-spacing="-0.6" fill="#0b0b0b">Browser</text>
+    <text x="68" y="298" font-family="Consolas, monospace" font-size="10.5" letter-spacing="1.1" fill="#ff3b00">NIMBUSLAB SPA · HTML / CSS / ES MODULES</text>
+    <line x1="68" y1="312" x2="332" y2="312" stroke="#c9c7bf"/>
+
+    <g font-size="13" fill="#1c1c1a">
+      <text x="68" y="340">▸ Admin console: hosts, VMs, tenants,</text>
+      <text x="82" y="359">bills, optimise, event log</text>
+      <text x="68" y="388">▸ Tenant console: own VMs, own bill,</text>
+      <text x="82" y="407">own activity — nothing else</text>
+      <text x="68" y="436">▸ Hash routing + 10 s background polling</text>
+      <text x="68" y="465">▸ Monochrome UI · sharp edges · smooth</text>
+      <text x="82" y="484">transitions, reduced-motion aware</text>
+      <text x="68" y="513">▸ Holds only a signed token in</text>
+      <text x="82" y="532">localStorage — no VM or bill data</text>
+    </g>
+
+    <rect x="68" y="552" width="264" height="76" fill="#f2f1ec" stroke="#c9c7bf"/>
+    <text x="80" y="574" font-family="Consolas, monospace" font-size="10.5" letter-spacing="1.2" fill="#74726b">STATIC ASSETS ONLY</text>
+    <text x="80" y="593" font-size="12.5" fill="#1c1c1a">Vercel builds nothing: index.html, css,</text>
+    <text x="80" y="610" font-size="12.5" fill="#1c1c1a">js + config.js are served from the CDN.</text>
+
+    <text x="68" y="654" font-family="Consolas, monospace" font-size="10" letter-spacing="0.8" fill="#74726b">VERCEL HOBBY: 100 GB TRANSFER / MO</text>
+    <text x="68" y="668" font-family="Consolas, monospace" font-size="10" letter-spacing="0.8" fill="#74726b">PAUSES WHEN EXHAUSTED · NEVER BILLED</text>
+    <text x="68" y="694" font-family="Consolas, monospace" font-size="10.5" letter-spacing="1.1" fill="#0b0b0b">NIMBUSLAB / MINI IAAS CONSOLE</text>
+  </g>
+
+  <!-- ============================ ARROW CLIENT → API ============================ -->
+  <g>
+    <line x1="352" y1="430" x2="462" y2="430" stroke="#0b0b0b" stroke-width="2.5" marker-end="url(#arrow)"/>
+    <text x="410" y="404" text-anchor="middle" font-family="Consolas, monospace" font-size="11" font-weight="700" letter-spacing="0.5" fill="#0b0b0b">HTTPS · JSON</text>
+    <text x="410" y="419" text-anchor="middle" font-family="Consolas, monospace" font-size="10" letter-spacing="0.5" fill="#74726b">REST + Bearer</text>
+    <text x="410" y="451" text-anchor="middle" font-family="Consolas, monospace" font-size="10" letter-spacing="0.5" fill="#74726b">CORS allow-list</text>
+    <text x="410" y="466" text-anchor="middle" font-family="Consolas, monospace" font-size="10" letter-spacing="0.5" fill="#74726b">JSON responses</text>
+  </g>
+
+  <!-- ============================ APPLICATION ============================ -->
+  <g>
+    <rect x="470" y="186" width="500" height="590" fill="#ffffff" stroke="#0b0b0b" stroke-width="2"/>
+    <rect x="470" y="186" width="500" height="46" fill="#0b0b0b"/>
+    <text x="486" y="209" font-family="Consolas, monospace" font-size="12.5" font-weight="700" letter-spacing="1.6" fill="#f2f1ec">APPLICATION · RENDER FREE WEB SERVICE</text>
+    <text x="486" y="223" font-family="Consolas, monospace" font-size="10" letter-spacing="1.4" fill="#a3a198">PLATFORM AS A SERVICE · NODE.JS 20 · EXPRESS · STATELESS</text>
+
+    <text x="486" y="266" font-size="21" font-weight="800" letter-spacing="-0.4" fill="#0b0b0b">NimbusLab REST API</text>
+    <rect x="832" y="248" width="122" height="24" fill="#0b0b0b"/>
+    <text x="893" y="264" text-anchor="middle" font-family="Consolas, monospace" font-size="11" font-weight="700" letter-spacing="1" fill="#f2f1ec">GET /health</text>
+
+    <!-- row 1 -->
+    <rect x="486" y="282" width="228" height="86" fill="#f2f1ec" stroke="#0b0b0b"/>
+    <text x="498" y="303" font-family="Consolas, monospace" font-size="11" font-weight="700" letter-spacing="1.2" fill="#ff3b00">01 · AUTH &amp; TENANCY</text>
+    <text x="498" y="323" font-size="12.5" fill="#1c1c1a">HMAC-signed Bearer tokens,</text>
+    <text x="498" y="340" font-size="12.5" fill="#1c1c1a">scrypt password hashes. Every</text>
+    <text x="498" y="357" font-size="12.5" fill="#1c1c1a">query scoped by role + tenantId.</text>
+
+    <rect x="726" y="282" width="228" height="86" fill="#f2f1ec" stroke="#0b0b0b"/>
+    <text x="738" y="303" font-family="Consolas, monospace" font-size="11" font-weight="700" letter-spacing="1.2" fill="#ff3b00">02 · PLACEMENT ENGINE</text>
+    <text x="738" y="323" font-size="12.5" fill="#1c1c1a">Best-Fit (default) / First-Fit.</text>
+    <text x="738" y="340" font-size="12.5" fill="#1c1c1a">24 vCPU + 32 GB per host; exact</text>
+    <text x="738" y="357" font-size="12.5" fill="#1c1c1a">rejection reasons, logged.</text>
+
+    <!-- lifecycle -->
+    <rect x="486" y="380" width="468" height="102" fill="#ffffff" stroke="#0b0b0b"/>
+    <text x="498" y="399" font-family="Consolas, monospace" font-size="11" font-weight="700" letter-spacing="1.2" fill="#0b0b0b">03 · VM LIFECYCLE &amp; LIVE MIGRATION</text>
+    <text x="498" y="418" font-size="12.5" fill="#1c1c1a">Running ↔ Stopped → Terminated. A Stopped VM frees vCPU and RAM</text>
+    <text x="498" y="435" font-size="12.5" fill="#1c1c1a">but keeps its host slot. Restart on a full host auto-migrates it, or</text>
+    <text x="498" y="452" font-size="12.5" fill="#1c1c1a">rejects with the exact reason. Live migration needs room on the</text>
+    <text x="498" y="469" font-size="12.5" fill="#1c1c1a">target, and every move is written to the event log.</text>
+
+    <!-- billing -->
+    <rect x="486" y="490" width="468" height="86" fill="#0b0b0b"/>
+    <text x="498" y="509" font-family="Consolas, monospace" font-size="11" font-weight="700" letter-spacing="1.2" fill="#ff3b00">04 · METERING &amp; BILLING</text>
+    <text x="498" y="528" font-size="12.5" fill="#f2f1ec">Bills fold the event log: only vm.start → vm.stop Running periods</text>
+    <text x="498" y="545" font-size="12.5" fill="#f2f1ec">count, never time since creation. Migrations never break a period.</text>
+    <text x="498" y="561" font-size="12.5" fill="#f2f1ec">₹3 per vCPU-hour + ₹0.50 per GB-hour, prorated per second.</text>
+
+    <!-- bonus -->
+    <rect x="486" y="584" width="468" height="76" fill="#ffffff" stroke="#0b0b0b"/>
+    <text x="498" y="605" font-family="Consolas, monospace" font-size="11" font-weight="700" letter-spacing="1.2" fill="#0b0b0b">05 · BONUS FEATURES</text>
+    <text x="498" y="624" font-size="12.5" fill="#1c1c1a">Consolidation (FFD) + energy saved · auto-scaling groups · heatmap</text>
+    <text x="498" y="641" font-size="12.5" fill="#1c1c1a">Plain-English VM sizing with a free Hugging Face model (optional)</text>
+
+    <!-- jobs -->
+    <rect x="486" y="666" width="468" height="62" fill="#f2f1ec" stroke="#c9c7bf" stroke-dasharray="5 4"/>
+    <text x="498" y="684" font-family="Consolas, monospace" font-size="10.5" font-weight="700" letter-spacing="1.2" fill="#74726b">06 · BACKGROUND JOBS (IN-PROCESS TIMERS)</text>
+    <text x="498" y="701" font-size="11.5" fill="#1c1c1a">Heatmap sampler + auto-scale tick run in-process; results go to Atlas.</text>
+    <text x="498" y="717" font-size="11.5" fill="#1c1c1a">A restart loses nothing: the next instance resumes from the database.</text>
+
+    <text x="486" y="746" font-family="Consolas, monospace" font-size="10.5" letter-spacing="0.8" fill="#74726b">RENDER FREE: 750 INSTANCE-HOURS / MO · SLEEPS AFTER 15 MIN IDLE</text>
+    <text x="486" y="760" font-family="Consolas, monospace" font-size="10.5" letter-spacing="0.8" fill="#74726b">COLD START ~1 MIN · NO LOCAL DISK STATE · CONFIG VIA ENV ONLY</text>
+  </g>
+
+  <!-- ============================ ARROW API → DB ============================ -->
+  <g>
+    <line x1="972" y1="430" x2="1082" y2="430" stroke="#0b0b0b" stroke-width="2.5" marker-end="url(#arrow)"/>
+    <text x="1030" y="404" text-anchor="middle" font-family="Consolas, monospace" font-size="10" font-weight="700" letter-spacing="0.5" fill="#0b0b0b">MONGODB DRIVER</text>
+    <text x="1030" y="419" text-anchor="middle" font-family="Consolas, monospace" font-size="10" letter-spacing="0.5" fill="#74726b">TLS · SRV URI</text>
+    <text x="1030" y="451" text-anchor="middle" font-family="Consolas, monospace" font-size="10" letter-spacing="0.5" fill="#74726b">read + write</text>
+    <text x="1030" y="466" text-anchor="middle" font-family="Consolas, monospace" font-size="10" letter-spacing="0.5" fill="#74726b">on every request</text>
+  </g>
+
+  <!-- ============================ DATA ============================ -->
+  <g>
+    <rect x="1090" y="186" width="300" height="560" fill="#ffffff" stroke="#0b0b0b" stroke-width="2"/>
+    <rect x="1090" y="186" width="300" height="46" fill="#0b0b0b"/>
+    <text x="1106" y="209" font-family="Consolas, monospace" font-size="12.5" font-weight="700" letter-spacing="1.6" fill="#f2f1ec">DATA · MONGODB ATLAS M0</text>
+    <text x="1106" y="223" font-family="Consolas, monospace" font-size="10" letter-spacing="1.4" fill="#a3a198">DATABASE AS A SERVICE · REQUIRED LAYER</text>
+
+    <text x="1108" y="270" font-size="21" font-weight="800" letter-spacing="-0.4" fill="#0b0b0b">nimbuslab</text>
+    <text x="1108" y="289" font-family="Consolas, monospace" font-size="11" letter-spacing="1.2" fill="#74726b">ONE DATABASE · 8 COLLECTIONS</text>
+    <line x1="1108" y1="302" x2="1372" y2="302" stroke="#c9c7bf"/>
+
+    <g font-family="Consolas, monospace" font-size="12.5">
+      <text x="1108" y="328" font-weight="700" fill="#0b0b0b">hosts</text>
+      <text x="1186" y="328" fill="#55534d" font-family="Segoe UI, Arial, sans-serif" font-size="12">4 hosts · capacity · on/off</text>
+      <text x="1108" y="357" font-weight="700" fill="#0b0b0b">vms</text>
+      <text x="1186" y="357" fill="#55534d" font-family="Segoe UI, Arial, sans-serif" font-size="12">name, tenant, size, state, host</text>
+      <text x="1108" y="386" font-weight="700" fill="#ff3b00">events</text>
+      <text x="1186" y="386" fill="#55534d" font-family="Segoe UI, Arial, sans-serif" font-size="12">append-only log (source of bills)</text>
+      <text x="1108" y="415" font-weight="700" fill="#0b0b0b">users</text>
+      <text x="1186" y="415" fill="#55534d" font-family="Segoe UI, Arial, sans-serif" font-size="12">admin + tenant logins (scrypt)</text>
+      <text x="1108" y="444" font-weight="700" fill="#0b0b0b">tenants</text>
+      <text x="1186" y="444" fill="#55534d" font-family="Segoe UI, Arial, sans-serif" font-size="12">4 demo tenants</text>
+      <text x="1108" y="473" font-weight="700" fill="#0b0b0b">settings</text>
+      <text x="1186" y="473" fill="#55534d" font-family="Segoe UI, Arial, sans-serif" font-size="12">active placement policy</text>
+      <text x="1108" y="502" font-weight="700" fill="#0b0b0b">autoscale</text>
+      <text x="1186" y="502" fill="#55534d" font-family="Segoe UI, Arial, sans-serif" font-size="12">group templates + simulated load</text>
+      <text x="1108" y="531" font-weight="700" fill="#0b0b0b">utilization</text>
+      <text x="1186" y="531" fill="#55534d" font-family="Segoe UI, Arial, sans-serif" font-size="12">heatmap samples (last 24 h)</text>
+    </g>
+
+    <rect x="1108" y="552" width="264" height="94" fill="#f2f1ec" stroke="#c9c7bf"/>
+    <text x="1120" y="574" font-family="Consolas, monospace" font-size="10.5" letter-spacing="1.2" fill="#74726b">WHY IT SURVIVES REDEPLOY</text>
+    <text x="1120" y="593" font-size="12.5" fill="#1c1c1a">Render wipes its local disk on restart,</text>
+    <text x="1120" y="610" font-size="12.5" fill="#1c1c1a">so nothing lives there. Hosts, VMs,</text>
+    <text x="1120" y="626" font-size="12.5" fill="#1c1c1a">events, settings and bills are all</text>
+    <text x="1120" y="641" font-size="12.5" fill="#1c1c1a">rebuilt from this cluster.</text>
+
+    <text x="1108" y="668" font-family="Consolas, monospace" font-size="10.5" letter-spacing="0.8" fill="#74726b">M0 FREE FOREVER · 512 MB · NO CARD</text>
+    <text x="1108" y="682" font-family="Consolas, monospace" font-size="10.5" letter-spacing="0.8" fill="#74726b">REQUIRED PERSISTENCE LAYER</text>
+    <text x="1108" y="704" font-family="Consolas, monospace" font-size="10.5" letter-spacing="0.8" fill="#0b0b0b">FAILS FIRST AT SCALE — SEE README</text>
+  </g>
+
+  <!-- ============================ OPTIONAL AI BONUS ============================ -->
+  <g>
+    <line x1="714" y1="776" x2="714" y2="804" stroke="#0b0b0b" stroke-width="1.6" stroke-dasharray="4 4" marker-end="url(#arrow-sm)"/>
+    <rect x="470" y="806" width="500" height="94" fill="#f2f1ec" stroke="#0b0b0b" stroke-width="1.6" stroke-dasharray="7 5"/>
+    <text x="486" y="829" font-family="Consolas, monospace" font-size="11.5" font-weight="700" letter-spacing="1.4" fill="#0b0b0b">OPTIONAL AI BONUS · HUGGING FACE INFERENCE API (FREE, NO CARD)</text>
+    <text x="486" y="850" font-size="12.5" fill="#1c1c1a">POST /api/ai/interpret sends the plain-English request to a free chat</text>
+    <text x="486" y="868" font-size="12.5" fill="#1c1c1a">model when HF_TOKEN is set; without a token (or on any error) a built-in</text>
+    <text x="486" y="886" font-size="12.5" fill="#1c1c1a">parser returns the same JSON. VM creation never depends on it.</text>
+  </g>
+
+  <!-- ============================ FLOW BAR ============================ -->
+  <g>
+    <line x1="50" y1="932" x2="1390" y2="932" stroke="#0b0b0b" stroke-width="1.5"/>
+    <text x="50" y="956" font-family="Consolas, monospace" font-size="11.5" letter-spacing="0.8" fill="#74726b">REQUEST FLOW</text>
+    <text x="168" y="956" font-size="13" fill="#0b0b0b">Browser → authenticate (Bearer token) → engine validates + places → MongoDB write + event appended → JSON response → SPA re-renders</text>
+    <text x="1390" y="956" text-anchor="end" font-family="Consolas, monospace" font-size="11" letter-spacing="1" fill="#ff3b00">VIVA · 27 DEC 2026</text>
+  </g>
+</svg>

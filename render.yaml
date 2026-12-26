@@ -1,0 +1,34 @@
+# Render Blueprint — free-tier backend for NimbusLab.
+# In Render: New → Blueprint → pick your GitHub repo. Render reads this file from the repo root.
+# Nothing here needs a credit card: the service runs on Render's Free plan.
+services:
+  - type: web
+    name: nimbuslab-api
+    runtime: node
+    plan: free
+    region: singapore
+    rootDir: backend
+    buildCommand: npm ci --omit=dev
+    startCommand: npm start
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: "20"
+      # Secrets and per-deployment values are NOT stored here — Render asks for them in the dashboard.
+      - key: MONGODB_URI
+        sync: false # MongoDB Atlas M0 SRV connection string (include a database user + password)
+      - key: MONGODB_DB
+        value: nimbuslab
+      - key: JWT_SECRET
+        generateValue: true # Render generates a long random signing secret
+      - key: ROLL_NO
+        sync: false # your university roll number — returned by GET /health
+      - key: CORS_ORIGINS
+        sync: false # e.g. https://nimbuslab.vercel.app (comma-separate several origins, or leave unset for *)
+      - key: ADMIN_PASSWORD
+        sync: false # optional: overrides the demo admin password admin123
+      - key: HF_TOKEN
+        sync: false # optional AI bonus: free Hugging Face token; leave empty to use the built-in parser
+      - key: HF_MODEL
+        value: meta-llama/Llama-3.1-8B-Instruct
