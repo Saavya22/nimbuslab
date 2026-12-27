@@ -1,7 +1,7 @@
 /**
  * End-to-end API test suite for NimbusLab.
- * Spawns the real server against an in-memory MongoDB (local dev only) and
- * checks every must-have + bonus feature with the page-1 parameters.
+ * Spawns the real server against an embedded PGlite Postgres (local dev/test
+ * only) and checks every must-have + bonus feature with the page-1 parameters.
  *
  * Run: npm test   (from /backend)
  */
@@ -9,7 +9,11 @@ const { spawn } = require('child_process');
 const path = require('path');
 
 const PORT = Number(process.env.TEST_PORT || 4399);
-const BASE = `http://127.0.0.1:${PORT}`;
+// By default the suite spawns its own server on PORT. Set TEST_EXTERNAL_BASE to run the
+// same 146 checks against an already-running server (e.g. a fresh deployment or the
+// Vercel handler simulator) instead.
+const EXTERNAL_BASE = process.env.TEST_EXTERNAL_BASE || '';
+const BASE = EXTERNAL_BASE || `http://127.0.0.1:${PORT}`;
 
 let passed = 0;
 let failed = 0;
@@ -54,28 +58,33 @@ async function waitForServer(proc, timeoutMs = 180000) {
 }
 
 async function main() {
-  const proc = spawn(process.execPath, [path.join(__dirname, '..', 'src', 'server.js')], {
-    env: {
-      ...process.env,
-      PORT: String(PORT),
-      USE_MEMORY_DB: 'true',
-      MONGODB_URI: '',
-      NODE_ENV: 'test',
-      ROLL_NO: 'TEST_ROLL_001',
-      COMMIT_SHA: 'abc1234',
-      JWT_SECRET: 'test-secret',
-      ADMIN_PASSWORD: 'admin123',
-    },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  proc.stdout.on('data', (d) => process.stdout.write(`[server] ${d}`));
-  proc.stderr.on('data', (d) => process.stderr.write(`[server:err] ${d}`));
+  let proc = null;
+  if (!EXTERNAL_BASE) {
+    proc = spawn(process.execPath, [path.join(__dirname, '..', 'src', 'server.js')], {
+      env: {
+        ...process.env,
+        PORT: String(PORT),
+        USE_LOCAL_DB: 'true',
+        DATABASE_URL: '',
+        POSTGRES_URL: '',
+        NEON_DATABASE_URL: '',
+        NODE_ENV: 'test',
+        ROLL_NO: 'TEST_ROLL_001',
+        COMMIT_SHA: 'abc1234',
+        JWT_SECRET: 'test-secret',
+        ADMIN_PASSWORD: 'admin123',
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    proc.stdout.on('data', (d) => process.stdout.write(`[server] ${d}`));
+    proc.stderr.on('data', (d) => process.stderr.write(`[server:err] ${d}`));
+  }
 
   try {
-    await waitForServer(proc);
+    if (proc) await waitForServer(proc);
     await runTests();
   } finally {
-    proc.kill();
+    if (proc) proc.kill();
   }
 
   console.log(`\n==== ${passed} passed, ${failed} failed ====`);

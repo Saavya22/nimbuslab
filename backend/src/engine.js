@@ -1,10 +1,15 @@
 /**
  * Core IaaS engine: hosts, placement, VM lifecycle, migrations, metering & billing.
- * All state is read from / written to MongoDB on every call (stateless API).
+ * All state is read from / written to Postgres (Neon) on every call — the API is stateless.
+ *
+ * Capacity-changing operations (create, start, migrate, consolidation) run in a
+ * transaction that locks the host rows first, so two concurrent serverless
+ * invocations can never over-allocate the same host.
  */
 const crypto = require('crypto');
 const { config, hostIds } = require('./config');
-const { col } = require('./db');
+const db = require('./db');
+const { rowToVm, rowToTenant } = require('./mappers');
 const { TENANTS } = require('./seed');
 
 class HttpError extends Error {
@@ -18,10 +23,12 @@ class HttpError extends Error {
 const fmt = (n) => (Number.isInteger(n) ? String(n) : String(Number(Number(n).toFixed(2))));
 const clone = (o) => JSON.parse(JSON.stringify(o));
 const newId = () => crypto.randomUUID();
+const Q = (exec, text, params) => db.query(text, params, exec);
 
 // ---------------------------------------------------------------------------
-// Event log (append-only). `ts` is kept strictly increasing so bill periods
-// computed from the log always have a deterministic order.
+// Event log (append-only). `ts` is kept strictly increasing per process so bill
+// periods computed from the log always have a deterministic order; `seq` breaks
+// ties between concurrent serverless instances.
 // ---------------------------------------------------------------------------
 let lastTs = 0;
 function nextTs() {
@@ -29,7 +36,7 @@ function nextTs() {
   return new Date(lastTs);
 }
 
-async function logEvent(ev) {
+async function logEvent(ev, exec = null) {
   const doc = {
     _id: newId(),
     ts: nextTs(),
@@ -44,24 +51,50 @@ async function logEvent(ev) {
     message: ev.message || '',
     meta: ev.meta || {},
   };
-  await col('events').insertOne(doc);
+  await Q(
+    exec,
+    `INSERT INTO events (id, ts, type, vm_id, vm_name, tenant_id, host_id, from_host_id, to_host_id, actor, message, meta)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+    [
+      doc._id, doc.ts, doc.type, doc.vmId, doc.vmName, doc.tenantId, doc.hostId,
+      doc.fromHostId, doc.toHostId, JSON.stringify(doc.actor), doc.message, JSON.stringify(doc.meta),
+    ]
+  );
   return doc;
 }
 
 // ---------------------------------------------------------------------------
 // Settings
 // ---------------------------------------------------------------------------
-async function getSettings() {
-  const s = await col('settings').findOne({ _id: 'global' });
-  return { placementPolicy: (s && s.placementPolicy) || config.params.defaultPolicy };
+async function getSettings(exec = null) {
+  const r = await Q(exec, "SELECT placement_policy FROM settings WHERE id = 'global'");
+  return { placementPolicy: (r.rows[0] && r.rows[0].placement_policy) || config.params.defaultPolicy };
 }
 
 async function setPolicy(policy) {
   if (!['best-fit', 'first-fit'].includes(policy)) {
     throw new HttpError(400, "policy must be 'best-fit' or 'first-fit'");
   }
-  await col('settings').updateOne({ _id: 'global' }, { $set: { placementPolicy: policy, updatedAt: new Date() } }, { upsert: true });
+  await Q(
+    null,
+    `INSERT INTO settings (id, placement_policy, created_at, updated_at) VALUES ('global', $1, now(), now())
+     ON CONFLICT (id) DO UPDATE SET placement_policy = EXCLUDED.placement_policy, updated_at = now()`,
+    [policy]
+  );
   return { placementPolicy: policy };
+}
+
+// ---------------------------------------------------------------------------
+// Concurrency guards. Every capacity-changing transaction locks the host rows
+// first (same order), then any VM row it touches — a single global lock order.
+// ---------------------------------------------------------------------------
+async function lockHosts(t) {
+  await db.query('SELECT id FROM hosts ORDER BY id FOR UPDATE', [], t);
+}
+
+async function lockVm(id, t) {
+  const r = await db.query('SELECT * FROM vms WHERE id = $1 FOR UPDATE', [id], t);
+  return r.rows[0] ? rowToVm(r.rows[0]) : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -69,11 +102,14 @@ async function setPolicy(policy) {
 // ---------------------------------------------------------------------------
 const ACTIVE_STATES = ['Running', 'Stopped'];
 
-async function getHostsWithUsage() {
-  const [hosts, vms] = await Promise.all([
-    col('hosts').find({}).sort({ _id: 1 }).toArray(),
-    col('vms').find({ state: { $in: ACTIVE_STATES } }).toArray(),
-  ]);
+async function getHostsWithUsage(exec = null) {
+  const hres = await Q(exec, 'SELECT * FROM hosts ORDER BY id');
+  const vres = await Q(exec, "SELECT * FROM vms WHERE state IN ('Running', 'Stopped')");
+  const hosts = hres.rows.map((r) => ({
+    _id: r.id, name: r.name, state: r.state,
+    cores: Number(r.cores), ramGB: Number(r.ram_gb), vcpu: Number(r.vcpu),
+  }));
+  const vms = vres.rows.map(rowToVm);
   const order = new Map(hostIds().map((id, i) => [id, i]));
   hosts.sort((a, b) => (order.get(a._id) ?? 99) - (order.get(b._id) ?? 99));
 
@@ -163,15 +199,15 @@ function pickHost(candidates, vcpu, ramGB, policy, preferredHostId = null) {
 // ---------------------------------------------------------------------------
 // Validation helpers
 // ---------------------------------------------------------------------------
-async function validateVmSpec({ name, tenantId, vcpu, ramGB, image }) {
+async function validateVmSpec({ name, tenantId, vcpu, ramGB, image }, exec = null) {
   const errors = [];
   const cleanName = String(name || '').trim();
   if (!cleanName) errors.push('name is required');
   if (cleanName.length > 60) errors.push('name must be 60 characters or fewer');
   if (!tenantId) errors.push('tenant is required');
   else {
-    const t = await col('tenants').findOne({ _id: tenantId });
-    if (!t) errors.push(`unknown tenant '${tenantId}'`);
+    const t = await Q(exec, 'SELECT id FROM tenants WHERE id = $1', [tenantId]);
+    if (!t.rows.length) errors.push(`unknown tenant '${tenantId}'`);
   }
   const v = Number(vcpu);
   if (!Number.isInteger(v) || v < config.limits.minVcpuPerVm) errors.push('vCPU must be a whole number of at least 1');
@@ -187,100 +223,115 @@ async function validateVmSpec({ name, tenantId, vcpu, ramGB, image }) {
 // ---------------------------------------------------------------------------
 async function createVm(input, actor, opts = {}) {
   const spec = await validateVmSpec(input);
-  const [settings, hosts] = await Promise.all([getSettings(), getHostsWithUsage()]);
-  const policy = settings.placementPolicy;
-  const { host, reason, detail } = pickHost(hosts, spec.vcpu, spec.ramGB, policy);
+  return db.tx(async (t) => {
+    await lockHosts(t);
+    const [settings, hosts] = [await getSettings(t), await getHostsWithUsage(t)];
+    const policy = settings.placementPolicy;
+    const { host, reason, detail } = pickHost(hosts, spec.vcpu, spec.ramGB, policy);
 
-  if (!host) {
-    const msg = reason;
+    if (!host) {
+      const msg = reason;
+      await logEvent({
+        type: 'vm.create.rejected', vmName: spec.name, tenantId: spec.tenantId, actor,
+        message: `Create rejected for "${spec.name}" (${spec.vcpu} vCPU, ${spec.ramGB} GB): ${msg}`,
+        meta: { vcpu: spec.vcpu, ramGB: spec.ramGB, policy, detail },
+      }, t);
+      return { rejected: true, reason: msg, detail, policy };
+    }
+
+    if (host.state === 'off') await powerOnHost(host.id, actor, 'request for VM placement', t);
+
+    const now = new Date();
+    const vm = {
+      _id: newId(),
+      name: spec.name,
+      tenantId: spec.tenantId,
+      vcpu: spec.vcpu,
+      ramGB: spec.ramGB,
+      image: spec.image,
+      state: 'Running',
+      hostId: host.id,
+      createdAt: now,
+      createdBy: actor.username,
+      updatedAt: now,
+      stoppedAt: null,
+      terminatedAt: null,
+      groupId: opts.groupId || null,
+      autoCreated: Boolean(opts.autoCreated),
+    };
+    await Q(
+      t,
+      `INSERT INTO vms (id, name, tenant_id, vcpu, ram_gb, image, state, host_id, created_at, created_by, updated_at, group_id, auto_created)
+       VALUES ($1, $2, $3, $4, $5, $6, 'Running', $7, $8, $9, $8, $10, $11)`,
+      [
+        vm._id, vm.name, vm.tenantId, vm.vcpu, vm.ramGB, vm.image, vm.hostId,
+        now, vm.createdBy, vm.groupId, vm.autoCreated,
+      ]
+    );
+
     await logEvent({
-      type: 'vm.create.rejected', vmName: spec.name, tenantId: spec.tenantId, actor,
-      message: `Create rejected for "${spec.name}" (${spec.vcpu} vCPU, ${spec.ramGB} GB): ${msg}`,
-      meta: { vcpu: spec.vcpu, ramGB: spec.ramGB, policy, detail },
-    });
-    return { rejected: true, reason: msg, detail, policy };
-  }
-
-  if (host.state === 'off') await powerOnHost(host.id, actor, 'request for VM placement');
-
-  const vm = {
-    _id: newId(),
-    name: spec.name,
-    tenantId: spec.tenantId,
-    vcpu: spec.vcpu,
-    ramGB: spec.ramGB,
-    image: spec.image,
-    state: 'Running',
-    hostId: host.id,
-    createdAt: new Date(),
-    createdBy: actor.username,
-    updatedAt: new Date(),
-    stoppedAt: null,
-    terminatedAt: null,
-    groupId: opts.groupId || null,
-    autoCreated: Boolean(opts.autoCreated),
-  };
-  await col('vms').insertOne(vm);
-
-  await logEvent({
-    type: 'vm.create', vmId: vm._id, vmName: vm.name, tenantId: vm.tenantId, hostId: vm.hostId, actor,
-    message: `Created "${vm.name}" for ${vm.tenantId} on ${vm.hostId} (${policy})`,
-    meta: { vcpu: vm.vcpu, ramGB: vm.ramGB, image: vm.image, policy },
+      type: 'vm.create', vmId: vm._id, vmName: vm.name, tenantId: vm.tenantId, hostId: vm.hostId, actor,
+      message: `Created "${vm.name}" for ${vm.tenantId} on ${vm.hostId} (${policy})`,
+      meta: { vcpu: vm.vcpu, ramGB: vm.ramGB, image: vm.image, policy },
+    }, t);
+    await logEvent({
+      type: 'vm.start', vmId: vm._id, vmName: vm.name, tenantId: vm.tenantId, hostId: vm.hostId, actor,
+      message: `"${vm.name}" started on ${vm.hostId}`,
+      meta: { vcpu: vm.vcpu, ramGB: vm.ramGB, reason: opts.autoCreated ? 'autoscale' : 'created' },
+    }, t);
+    return { rejected: false, vm, hostId: host.id, policy };
   });
-  await logEvent({
-    type: 'vm.start', vmId: vm._id, vmName: vm.name, tenantId: vm.tenantId, hostId: vm.hostId, actor,
-    message: `"${vm.name}" started on ${vm.hostId}`,
-    meta: { vcpu: vm.vcpu, ramGB: vm.ramGB, reason: opts.autoCreated ? 'autoscale' : 'created' },
-  });
-  return { rejected: false, vm, hostId: host.id, policy };
 }
 
-async function powerOnHost(hostId, actor, why = '') {
-  const res = await col('hosts').updateOne({ _id: hostId, state: 'off' }, { $set: { state: 'on' } });
-  if (res.modifiedCount) {
-    await logEvent({ type: 'host.power_on', hostId, actor, message: `${hostId} powered on${why ? ` (${why})` : ''}` });
+async function powerOnHost(hostId, actor, why = '', exec = null) {
+  const res = await Q(exec, "UPDATE hosts SET state = 'on' WHERE id = $1 AND state = 'off' RETURNING id", [hostId]);
+  if (res.rows.length) {
+    await logEvent({ type: 'host.power_on', hostId, actor, message: `${hostId} powered on${why ? ` (${why})` : ''}` }, exec);
   }
 }
 
 // ---------------------------------------------------------------------------
 // Lifecycle: start / stop / terminate / migrate
 // ---------------------------------------------------------------------------
-async function getVm(id) {
-  const vm = await col('vms').findOne({ _id: id });
-  if (!vm) throw new HttpError(404, `VM '${id}' not found`);
-  return vm;
+async function getVm(id, exec = null) {
+  const r = await Q(exec, 'SELECT * FROM vms WHERE id = $1', [id]);
+  if (!r.rows.length) throw new HttpError(404, `VM '${id}' not found`);
+  return rowToVm(r.rows[0]);
 }
 
-async function stopVm(vm, actor) {
+/** Assumes the host rows are already locked by the caller's transaction. */
+async function stopVmTx(vm, actor, t) {
   if (vm.state === 'Stopped') throw new HttpError(409, `VM "${vm.name}" is already stopped`);
   if (vm.state === 'Terminated') throw new HttpError(409, `VM "${vm.name}" is terminated and cannot be stopped`);
-  await col('vms').updateOne({ _id: vm._id }, { $set: { state: 'Stopped', stoppedAt: new Date(), updatedAt: new Date() } });
+  const now = new Date();
+  await Q(t, "UPDATE vms SET state = 'Stopped', stopped_at = $1, updated_at = $1 WHERE id = $2", [now, vm._id]);
   await logEvent({
     type: 'vm.stop', vmId: vm._id, vmName: vm.name, tenantId: vm.tenantId, hostId: vm.hostId, actor,
     message: `"${vm.name}" stopped on ${vm.hostId} — resources released, placement kept`,
     meta: { vcpu: vm.vcpu, ramGB: vm.ramGB, reason: 'stop' },
-  });
+  }, t);
   return { ...vm, state: 'Stopped' };
 }
 
-async function startVm(vm, actor) {
+async function startVmTx(vm, actor, t) {
   if (vm.state === 'Running') throw new HttpError(409, `VM "${vm.name}" is already running`);
   if (vm.state === 'Terminated') throw new HttpError(409, `VM "${vm.name}" is terminated and cannot be started`);
 
-  const [settings, hosts] = await Promise.all([getSettings(), getHostsWithUsage()]);
+  const [settings, hosts] = [await getSettings(t), await getHostsWithUsage(t)];
   const policy = settings.placementPolicy;
   const current = hosts.find((h) => h.id === vm.hostId);
 
   // 1) Try the VM's own host first
   if (current && fits(current, vm.vcpu, vm.ramGB)) {
-    if (current.state === 'off') await powerOnHost(current.id, actor, 'VM restart');
-    await col('vms').updateOne({ _id: vm._id }, { $set: { state: 'Running', stoppedAt: null, updatedAt: new Date() } });
+    if (current.state === 'off') await powerOnHost(current.id, actor, 'VM restart', t);
+    const now = new Date();
+    await Q(t, "UPDATE vms SET state = 'Running', stopped_at = NULL, updated_at = $1 WHERE id = $2", [now, vm._id]);
     await logEvent({
       type: 'vm.start', vmId: vm._id, vmName: vm.name, tenantId: vm.tenantId, hostId: current.id, actor,
       message: `"${vm.name}" restarted on ${current.id}`,
       meta: { vcpu: vm.vcpu, ramGB: vm.ramGB, reason: 'restart' },
-    });
-    return { vm: { ...vm, state: 'Running' }, migrated: false };
+    }, t);
+    return { vm: { ...vm, state: 'Running', stoppedAt: null, updatedAt: now }, migrated: false };
   }
 
   // 2) Host is full → try automatic migration to another host
@@ -291,50 +342,55 @@ async function startVm(vm, actor) {
     await logEvent({
       type: 'vm.start.rejected', vmId: vm._id, vmName: vm.name, tenantId: vm.tenantId, hostId: vm.hostId, actor,
       message: msg, meta: { vcpu: vm.vcpu, ramGB: vm.ramGB, reason: 'no capacity on own host or any other', detail },
-    });
-    throw new HttpError(409, msg, { code: 'RESTART_REJECTED', detail });
+    }, t);
+    // Return instead of throwing: the rejection event is part of the audit log and must
+    // survive (a thrown error would roll the transaction back and lose it). The caller
+    // turns this into a 409 after the transaction has committed.
+    return { rejected: true, message: msg, detail };
   }
-  if (target.state === 'off') await powerOnHost(target.id, actor, 'auto-migration on restart');
+  if (target.state === 'off') await powerOnHost(target.id, actor, 'auto-migration on restart', t);
   const from = vm.hostId;
-  await col('vms').updateOne({ _id: vm._id }, { $set: { state: 'Running', hostId: target.id, stoppedAt: null, updatedAt: new Date() } });
+  const now = new Date();
+  await Q(t, "UPDATE vms SET state = 'Running', host_id = $1, stopped_at = NULL, updated_at = $2 WHERE id = $3", [target.id, now, vm._id]);
   await logEvent({
     type: 'vm.migrate', vmId: vm._id, vmName: vm.name, tenantId: vm.tenantId, fromHostId: from, toHostId: target.id, actor,
     message: `"${vm.name}" auto-migrated ${from} → ${target.id} to restart (own host was full)`,
     meta: { auto: true, reason: 'restart', vcpu: vm.vcpu, ramGB: vm.ramGB },
-  });
+  }, t);
   await logEvent({
     type: 'vm.start', vmId: vm._id, vmName: vm.name, tenantId: vm.tenantId, hostId: target.id, actor,
     message: `"${vm.name}" restarted on ${target.id} after auto-migration`,
     meta: { vcpu: vm.vcpu, ramGB: vm.ramGB, reason: 'restart-after-auto-migrate', migratedFrom: from },
-  });
-  return { vm: { ...vm, state: 'Running', hostId: target.id }, migrated: true, from, to: target.id };
+  }, t);
+  return { vm: { ...vm, state: 'Running', hostId: target.id, stoppedAt: null, updatedAt: now }, migrated: true, from, to: target.id };
 }
 
-async function terminateVm(vm, actor) {
+async function terminateVmTx(vm, actor, t) {
   if (vm.state === 'Terminated') throw new HttpError(409, `VM "${vm.name}" is already terminated`);
   if (vm.state === 'Running') {
     await logEvent({
       type: 'vm.stop', vmId: vm._id, vmName: vm.name, tenantId: vm.tenantId, hostId: vm.hostId, actor,
       message: `"${vm.name}" stopped (terminated)`, meta: { vcpu: vm.vcpu, ramGB: vm.ramGB, reason: 'terminated' },
-    });
+    }, t);
   }
   const now = new Date();
-  await col('vms').updateOne(
-    { _id: vm._id },
-    { $set: { state: 'Terminated', hostId: null, lastHostId: vm.hostId, terminatedAt: now, updatedAt: now } }
+  await Q(
+    t,
+    "UPDATE vms SET state = 'Terminated', host_id = NULL, last_host_id = $1, terminated_at = $2, updated_at = $2 WHERE id = $3",
+    [vm.hostId, now, vm._id]
   );
   await logEvent({
     type: 'vm.terminate', vmId: vm._id, vmName: vm.name, tenantId: vm.tenantId, hostId: vm.hostId, actor,
     message: `"${vm.name}" terminated — resources released`, meta: { lastHostId: vm.hostId },
-  });
-  return { ...vm, state: 'Terminated', hostId: null };
+  }, t);
+  return { ...vm, state: 'Terminated', hostId: null, lastHostId: vm.hostId };
 }
 
-async function migrateVm(vm, targetHostId, actor) {
+async function migrateVmTx(vm, targetHostId, actor, t) {
   if (!targetHostId) throw new HttpError(400, 'targetHostId is required for migrate');
   if (vm.state !== 'Running') throw new HttpError(409, `only a Running VM can be migrated (VM is ${vm.state})`);
   if (targetHostId === vm.hostId) throw new HttpError(409, `VM "${vm.name}" is already on ${targetHostId}`);
-  const hosts = await getHostsWithUsage();
+  const hosts = await getHostsWithUsage(t);
   const target = hosts.find((h) => h.id === targetHostId);
   if (!target) throw new HttpError(404, `target host '${targetHostId}' not found`);
 
@@ -345,65 +401,126 @@ async function migrateVm(vm, targetHostId, actor) {
     throw new HttpError(409, `target ${targetHostId} has only ${fmt(target.free.vcpu)} vCPU free; ${fmt(vm.vcpu)} vCPU required`);
   }
 
-  if (target.state === 'off') await powerOnHost(target.id, actor, 'live migration target');
+  if (target.state === 'off') await powerOnHost(target.id, actor, 'live migration target', t);
   const from = vm.hostId;
-  await col('vms').updateOne({ _id: vm._id }, { $set: { hostId: target.id, updatedAt: new Date() } });
+  const now = new Date();
+  await Q(t, 'UPDATE vms SET host_id = $1, updated_at = $2 WHERE id = $3', [target.id, now, vm._id]);
   await logEvent({
     type: 'vm.migrate', vmId: vm._id, vmName: vm.name, tenantId: vm.tenantId, fromHostId: from, toHostId: target.id, actor,
     message: `"${vm.name}" live-migrated ${from} → ${target.id}`,
     meta: { auto: false, reason: 'manual', vcpu: vm.vcpu, ramGB: vm.ramGB },
+  }, t);
+  return { ...vm, hostId: target.id, updatedAt: now };
+}
+
+const vmIdOf = (vmOrId) => (typeof vmOrId === 'string' ? vmOrId : vmOrId._id);
+
+async function stopVm(vmOrId, actor) {
+  const id = vmIdOf(vmOrId);
+  return db.tx(async (t) => {
+    await lockHosts(t);
+    const vm = await lockVm(id, t);
+    if (!vm) throw new HttpError(404, `VM '${id}' not found`);
+    return stopVmTx(vm, actor, t);
   });
-  return { ...vm, hostId: target.id };
+}
+
+async function startVm(vmOrId, actor) {
+  const id = vmIdOf(vmOrId);
+  const out = await db.tx(async (t) => {
+    await lockHosts(t);
+    const vm = await lockVm(id, t);
+    if (!vm) throw new HttpError(404, `VM '${id}' not found`);
+    return startVmTx(vm, actor, t);
+  });
+  if (out.rejected) throw new HttpError(409, out.message, { code: 'RESTART_REJECTED', detail: out.detail });
+  return out;
+}
+
+async function terminateVm(vmOrId, actor) {
+  const id = vmIdOf(vmOrId);
+  return db.tx(async (t) => {
+    await lockHosts(t);
+    const vm = await lockVm(id, t);
+    if (!vm) throw new HttpError(404, `VM '${id}' not found`);
+    return terminateVmTx(vm, actor, t);
+  });
+}
+
+async function migrateVm(vmOrId, targetHostId, actor) {
+  const id = vmIdOf(vmOrId);
+  return db.tx(async (t) => {
+    await lockHosts(t);
+    const vm = await lockVm(id, t);
+    if (!vm) throw new HttpError(404, `VM '${id}' not found`);
+    return migrateVmTx(vm, targetHostId, actor, t);
+  });
 }
 
 /** PATCH /api/vms/:id dispatcher — action = start | stop | terminate | migrate */
 async function patchVm(id, body, actor, canAccess) {
-  const vm = await getVm(id);
-  if (!canAccess(vm)) throw new HttpError(403, 'You do not have access to this VM');
-  const action = String(body.action || '').toLowerCase();
-  let result;
-  if (action === 'start') result = await startVm(vm, actor);
-  else if (action === 'stop') result = await stopVm(vm, actor);
-  else if (action === 'terminate') result = await terminateVm(vm, actor);
-  else if (action === 'migrate') result = await migrateVm(vm, body.targetHostId || body.targetHost, actor);
-  else throw new HttpError(400, "action must be one of 'start', 'stop', 'terminate', 'migrate'");
-  return { action, ...result, vm: await getVm(id) };
+  const out = await db.tx(async (t) => {
+    await lockHosts(t);
+    const vm = await lockVm(id, t);
+    if (!vm) throw new HttpError(404, `VM '${id}' not found`);
+    if (!canAccess(vm)) throw new HttpError(403, 'You do not have access to this VM');
+    const action = String(body.action || '').toLowerCase();
+    let result;
+    if (action === 'start') {
+      result = await startVmTx(vm, actor, t);
+      // A rejected restart is committed (so its audit event is kept), then reported as 409.
+      if (result.rejected) return { error: new HttpError(409, result.message, { code: 'RESTART_REJECTED', detail: result.detail }) };
+    } else if (action === 'stop') result = await stopVmTx(vm, actor, t);
+    else if (action === 'terminate') result = await terminateVmTx(vm, actor, t);
+    else if (action === 'migrate') result = await migrateVmTx(vm, body.targetHostId || body.targetHost, actor, t);
+    else throw new HttpError(400, "action must be one of 'start', 'stop', 'terminate', 'migrate'");
+    const fresh = await getVm(id, t);
+    return { action, ...result, vm: fresh };
+  });
+  if (out.error) throw out.error;
+  return out;
 }
 
 // ---------------------------------------------------------------------------
 // Metering & billing — computed ONLY from Running periods in the event log
 // ---------------------------------------------------------------------------
 async function getBill(tenantId, now = new Date()) {
-  const tenant = await col('tenants').findOne({ _id: tenantId });
-  if (!tenant) throw new HttpError(404, `tenant '${tenantId}' not found`);
+  const tres = await Q(null, 'SELECT * FROM tenants WHERE id = $1', [tenantId]);
+  if (!tres.rows.length) throw new HttpError(404, `tenant '${tenantId}' not found`);
+  const tenant = rowToTenant(tres.rows[0]);
 
-  const events = await col('events')
-    .find({ tenantId, type: { $in: ['vm.start', 'vm.stop', 'vm.terminate'] } })
-    .sort({ ts: 1 })
-    .toArray();
+  const eres = await Q(
+    null,
+    `SELECT * FROM events
+     WHERE tenant_id = $1 AND type IN ('vm.start', 'vm.stop', 'vm.terminate')
+     ORDER BY ts ASC, seq ASC`,
+    [tenantId]
+  );
+  const events = eres.rows;
 
   const open = new Map(); // vmId -> period
   const periods = [];
   for (const e of events) {
     if (e.type === 'vm.start') {
-      if (open.has(e.vmId)) continue; // defensive: ignore duplicate start
+      if (open.has(e.vm_id)) continue; // defensive: ignore duplicate start
+      const meta = e.meta || {};
       const p = {
-        vmId: e.vmId,
-        vmName: (e.meta && e.meta.name) || e.vmName,
-        vcpu: Number((e.meta && e.meta.vcpu) ?? 1),
-        ramGB: Number((e.meta && e.meta.ramGB) ?? 1),
-        start: e.ts,
+        vmId: e.vm_id,
+        vmName: meta.name || e.vm_name,
+        vcpu: Number(meta.vcpu ?? 1),
+        ramGB: Number(meta.ramGB ?? 1),
+        start: new Date(e.ts),
         end: null,
         ongoing: true,
       };
-      open.set(e.vmId, p);
+      open.set(e.vm_id, p);
       periods.push(p);
     } else if (e.type === 'vm.stop' || e.type === 'vm.terminate') {
-      const p = open.get(e.vmId);
+      const p = open.get(e.vm_id);
       if (p) {
-        p.end = e.ts;
+        p.end = new Date(e.ts);
         p.ongoing = false;
-        open.delete(e.vmId);
+        open.delete(e.vm_id);
       }
     }
   }
@@ -486,5 +603,6 @@ module.exports = {
   getHostsWithUsage, fits, pickHost, rejectionReason,
   validateVmSpec, createVm, powerOnHost,
   getVm, startVm, stopVm, terminateVm, migrateVm, patchVm,
+  startVmTx, stopVmTx, terminateVmTx, migrateVmTx,
   getBill, TENANTS,
 };

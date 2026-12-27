@@ -3,30 +3,40 @@
  * host utilisation heatmap.
  */
 const { config, hostIds } = require('./config');
-const { col } = require('./db');
+const db = require('./db');
+const { rowToVm, rowToGroup } = require('./mappers');
 const E = require('./engine');
 
-const { HttpError, fmt, newId, logEvent, getHostsWithUsage, createVm, terminateVm, powerOnHost, getVm, getSettings } = E;
+const { HttpError, fmt, newId, logEvent, getHostsWithUsage, createVm, terminateVm, powerOnHost } = E;
+
+const Q = (text, params, exec) => db.query(text, params, exec);
 
 // ---------------------------------------------------------------------------
 // Energy helpers
 // ---------------------------------------------------------------------------
-async function getEnergy() {
-  const hosts = await col('hosts').find({}).toArray();
+async function getEnergy(exec = null) {
+  const hosts = (await Q('SELECT * FROM hosts ORDER BY id', [], exec)).rows;
   const off = hosts.filter((h) => h.state === 'off');
   const on = hosts.filter((h) => h.state !== 'off');
   const watts = config.energy.hostIdleWatts;
   const now = Date.now();
-  const offEvents = await col('events').find({ type: 'host.power_off' }).sort({ ts: -1 }).toArray();
-  const lastOffAt = new Map();
-  for (const e of offEvents) if (e.hostId && !lastOffAt.has(e.hostId)) lastOffAt.set(e.hostId, e.ts);
+  const offEvents = (
+    await Q(
+      `SELECT DISTINCT ON (host_id) host_id, ts FROM events
+       WHERE type = 'host.power_off' AND host_id IS NOT NULL
+       ORDER BY host_id, ts DESC, seq DESC`,
+      [],
+      exec
+    )
+  ).rows;
+  const lastOffAt = new Map(offEvents.map((e) => [e.host_id, new Date(e.ts)]));
   let kwhSaved = 0;
   const offHosts = off.map((h) => {
-    const since = lastOffAt.get(h._id) || null;
+    const since = lastOffAt.get(h.id) || null;
     const hoursOff = since ? (now - since.getTime()) / 3600000 : 0;
     const kwh = (watts * hoursOff) / 1000;
     kwhSaved += kwh;
-    return { hostId: h._id, wattsSaved: watts, poweredOffAt: since ? since.toISOString() : null, hoursOff: Number(hoursOff.toFixed(3)), kwhSaved: Number(kwh.toFixed(4)) };
+    return { hostId: h.id, wattsSaved: watts, poweredOffAt: since ? since.toISOString() : null, hoursOff: Number(hoursOff.toFixed(3)), kwhSaved: Number(kwh.toFixed(4)) };
   });
   return {
     hostIdleWatts: watts,
@@ -44,83 +54,84 @@ async function getEnergy() {
 // Consolidation: First-Fit-Decreasing pack of active VMs, power off empty hosts
 // ---------------------------------------------------------------------------
 async function consolidate(actor) {
-  const hosts = await getHostsWithUsage();
-  const vms = await col('vms').find({ state: { $in: ['Running', 'Stopped'] } }).toArray();
-  const running = vms
-    .filter((v) => v.state === 'Running')
-    .sort((a, b) => b.ramGB - a.ramGB || b.vcpu - a.vcpu || String(a.name).localeCompare(String(b.name)));
-  const stopped = vms.filter((v) => v.state === 'Stopped');
-  const hostsBefore = hosts.filter((h) => h.state === 'on').map((h) => h.id);
+  const core = await db.tx(async (t) => {
+    await Q('SELECT id FROM hosts ORDER BY id FOR UPDATE', [], t);
+    const hosts = await getHostsWithUsage(t);
+    const vms = (await Q("SELECT * FROM vms WHERE state IN ('Running', 'Stopped') ORDER BY seq ASC FOR UPDATE", [], t)).rows.map(rowToVm);
+    const running = vms
+      .filter((v) => v.state === 'Running')
+      .sort((a, b) => b.ramGB - a.ramGB || b.vcpu - a.vcpu || String(a.name).localeCompare(String(b.name)));
+    const stopped = vms.filter((v) => v.state === 'Stopped');
+    const hostsBefore = hosts.filter((h) => h.state === 'on').map((h) => h.id);
 
-  // bins open in host-1 … host-N order
-  const bins = [];
-  const assignment = new Map();
-  const openBin = (h) => {
-    const bin = { host: h, usedVcpu: 0, usedRam: 0, capVcpu: h.virtual.vcpu, capRam: h.virtual.ramGB, vmIds: [] };
-    bins.push(bin);
-    return bin;
-  };
-  for (const vm of running) {
-    let bin = bins.find((b) => b.usedVcpu + vm.vcpu <= b.capVcpu && b.usedRam + vm.ramGB <= b.capRam);
-    if (!bin) {
-      if (bins.length >= hosts.length) throw new HttpError(500, 'consolidation failed: not enough hosts for running VMs');
-      bin = openBin(hosts[bins.length]);
-    }
-    bin.usedVcpu += vm.vcpu;
-    bin.usedRam += vm.ramGB;
-    bin.vmIds.push(vm._id);
-    assignment.set(vm._id, bin.host.id);
-  }
-  if (stopped.length) {
-    if (!bins.length) openBin(hosts[0]);
-    for (const vm of stopped) {
-      // stopped VMs need no capacity: park them on the least-loaded open bin
-      const bin = [...bins].sort((a, b) => a.usedRam - b.usedRam)[0];
+    // bins open in host-1 … host-N order
+    const bins = [];
+    const assignment = new Map();
+    const openBin = (h) => {
+      const bin = { host: h, usedVcpu: 0, usedRam: 0, capVcpu: h.virtual.vcpu, capRam: h.virtual.ramGB, vmIds: [] };
+      bins.push(bin);
+      return bin;
+    };
+    for (const vm of running) {
+      let bin = bins.find((b) => b.usedVcpu + vm.vcpu <= b.capVcpu && b.usedRam + vm.ramGB <= b.capRam);
+      if (!bin) {
+        if (bins.length >= hosts.length) throw new HttpError(500, 'consolidation failed: not enough hosts for running VMs');
+        bin = openBin(hosts[bins.length]);
+      }
+      bin.usedVcpu += vm.vcpu;
+      bin.usedRam += vm.ramGB;
       bin.vmIds.push(vm._id);
       assignment.set(vm._id, bin.host.id);
     }
-  }
-
-  // Apply moves
-  const moves = [];
-  for (const vm of [...running, ...stopped]) {
-    const to = assignment.get(vm._id);
-    if (!to || to === vm.hostId) continue;
-    const targetHost = hosts.find((h) => h.id === to);
-    if (targetHost && targetHost.state === 'off') await powerOnHost(to, actor, 'consolidation');
-    const from = vm.hostId;
-    await col('vms').updateOne({ _id: vm._id }, { $set: { hostId: to, updatedAt: new Date() } });
-    await logEvent({
-      type: 'vm.migrate', vmId: vm._id, vmName: vm.name, tenantId: vm.tenantId, fromHostId: from, toHostId: to, actor,
-      message: `"${vm.name}" ${vm.state === 'Running' ? 'live-migrated' : 'moved (stopped)'} ${from} → ${to} by consolidation`,
-      meta: { auto: false, reason: 'consolidation', state: vm.state, vcpu: vm.vcpu, ramGB: vm.ramGB },
-    });
-    moves.push({ vmId: vm._id, name: vm.name, state: vm.state, from, to });
-  }
-
-  // Power off hosts left with zero VMs (running or stopped)
-  const remaining = await col('vms').find({ state: { $in: ['Running', 'Stopped'] } }).toArray();
-  const occupied = new Set(remaining.map((v) => v.hostId));
-  const poweredOff = [];
-  for (const h of hosts) {
-    if (!occupied.has(h.id) && h.state === 'on') {
-      await col('hosts').updateOne({ _id: h.id }, { $set: { state: 'off' } });
-      await logEvent({
-        type: 'host.power_off', hostId: h.id, actor,
-        message: `${h.id} powered off — empty after consolidation (${config.energy.hostIdleWatts} W saved)`,
-        meta: { wattsSaved: config.energy.hostIdleWatts },
-      });
-      poweredOff.push(h.id);
+    if (stopped.length) {
+      if (!bins.length) openBin(hosts[0]);
+      for (const vm of stopped) {
+        // stopped VMs need no capacity: park them on the least-loaded open bin
+        const bin = [...bins].sort((a, b) => a.usedRam - b.usedRam)[0];
+        bin.vmIds.push(vm._id);
+        assignment.set(vm._id, bin.host.id);
+      }
     }
-  }
+
+    // Apply moves
+    const moves = [];
+    for (const vm of [...running, ...stopped]) {
+      const to = assignment.get(vm._id);
+      if (!to || to === vm.hostId) continue;
+      const targetHost = hosts.find((h) => h.id === to);
+      if (targetHost && targetHost.state === 'off') await powerOnHost(to, actor, 'consolidation', t);
+      const from = vm.hostId;
+      await Q('UPDATE vms SET host_id = $1, updated_at = now() WHERE id = $2', [to, vm._id], t);
+      await logEvent({
+        type: 'vm.migrate', vmId: vm._id, vmName: vm.name, tenantId: vm.tenantId, fromHostId: from, toHostId: to, actor,
+        message: `"${vm.name}" ${vm.state === 'Running' ? 'live-migrated' : 'moved (stopped)'} ${from} → ${to} by consolidation`,
+        meta: { auto: false, reason: 'consolidation', state: vm.state, vcpu: vm.vcpu, ramGB: vm.ramGB },
+      }, t);
+      moves.push({ vmId: vm._id, name: vm.name, state: vm.state, from, to });
+    }
+
+    // Power off hosts left with zero VMs (running or stopped)
+    const remaining = (await Q("SELECT host_id FROM vms WHERE state IN ('Running', 'Stopped')", [], t)).rows;
+    const occupied = new Set(remaining.map((r) => r.host_id));
+    const poweredOff = [];
+    for (const h of hosts) {
+      if (!occupied.has(h.id) && h.state === 'on') {
+        await Q("UPDATE hosts SET state = 'off' WHERE id = $1", [h.id], t);
+        await logEvent({
+          type: 'host.power_off', hostId: h.id, actor,
+          message: `${h.id} powered off — empty after consolidation (${config.energy.hostIdleWatts} W saved)`,
+          meta: { wattsSaved: config.energy.hostIdleWatts },
+        }, t);
+        poweredOff.push(h.id);
+      }
+    }
+    return { moved: moves.length, moves, poweredOff, hostsBefore: hostsBefore.length };
+  });
 
   const after = await getHostsWithUsage();
   const energy = await getEnergy();
   return {
-    moved: moves.length,
-    moves,
-    poweredOff,
-    hostsBefore: hostsBefore.length,
+    ...core,
     hostsAfter: after.filter((h) => h.state === 'on').length,
     activeHosts: after.filter((h) => h.state === 'on').map((h) => h.id),
     layout: after,
@@ -158,26 +169,30 @@ function serializeGroup(g, members) {
   };
 }
 
-async function getGroupDoc(id) {
-  const g = await col('autoscale').findOne({ _id: id });
-  if (!g) throw new HttpError(404, `auto-scaling group '${id}' not found`);
-  return g;
+async function getGroupDoc(id, exec = null) {
+  const r = await Q('SELECT * FROM autoscale WHERE id = $1', [id], exec);
+  if (!r.rows.length) throw new HttpError(404, `auto-scaling group '${id}' not found`);
+  return rowToGroup(r.rows[0]);
+}
+
+async function membersOf(groupId, exec = null) {
+  const r = await Q('SELECT * FROM vms WHERE group_id = $1 ORDER BY seq ASC', [groupId], exec);
+  return r.rows.map(rowToVm);
 }
 
 async function listGroups() {
-  const groups = await col('autoscale').find({}).sort({ createdAt: 1 }).toArray();
+  const rows = (await Q('SELECT * FROM autoscale ORDER BY seq ASC', [])).rows;
   const out = [];
-  for (const g of groups) {
-    const members = await col('vms').find({ groupId: g._id }).toArray();
-    out.push(serializeGroup(g, members));
+  for (const row of rows) {
+    const g = rowToGroup(row);
+    out.push(serializeGroup(g, await membersOf(g._id)));
   }
   return out;
 }
 
 async function getGroup(id) {
   const g = await getGroupDoc(id);
-  const members = await col('vms').find({ groupId: g._id }).toArray();
-  return serializeGroup(g, members);
+  return serializeGroup(g, await membersOf(g._id));
 }
 
 async function createGroup(body, actor) {
@@ -185,8 +200,8 @@ async function createGroup(body, actor) {
   if (!name) throw new HttpError(400, 'name is required');
   const tenantId = body.tenantId || (actor.role === 'tenant' ? actor.tenantId : null);
   if (!tenantId) throw new HttpError(400, 'tenantId is required');
-  const tenant = await col('tenants').findOne({ _id: tenantId });
-  if (!tenant) throw new HttpError(400, `unknown tenant '${tenantId}'`);
+  const t = await Q('SELECT id FROM tenants WHERE id = $1', [tenantId]);
+  if (!t.rows.length) throw new HttpError(400, `unknown tenant '${tenantId}'`);
   const vcpu = Number(body.vcpu);
   const ramGB = Number(body.ramGB);
   if (!Number.isInteger(vcpu) || vcpu < 1) throw new HttpError(400, 'vcpu must be a whole number of at least 1');
@@ -214,7 +229,14 @@ async function createGroup(body, actor) {
     lastActionAt: null,
     lastAction: null,
   };
-  await col('autoscale').insertOne(group);
+  await Q(
+    `INSERT INTO autoscale (id, name, tenant_id, image, vcpu, ram_gb, min_count, max_count, threshold, band, current_load, simulate, enabled, created_at, created_by, last_action_at, last_action)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, true, $13, $14, NULL, NULL)`,
+    [
+      group._id, group.name, group.tenantId, group.image, group.vcpu, group.ramGB, group.minCount, group.maxCount,
+      group.threshold, group.band, group.currentLoad, group.simulate, group.createdAt, group.createdBy,
+    ]
+  );
   await logEvent({
     type: 'autoscale.group_created', tenantId, actor,
     message: `Auto-scaling group "${name}" created (${vcpu} vCPU, ${ramGB} GB, ${minCount}–${maxCount} VMs, threshold ${threshold}%)`,
@@ -255,7 +277,7 @@ async function evaluateGroup(group, { force = false } = {}) {
   if (!force && group.lastActionAt && Date.now() - new Date(group.lastActionAt).getTime() < cooldownMs) {
     return { action: 'cooldown' };
   }
-  const members = await col('vms').find({ groupId: group._id, state: { $in: ['Running', 'Stopped'] } }).sort({ createdAt: 1 }).toArray();
+  const members = (await Q("SELECT * FROM vms WHERE group_id = $1 AND state IN ('Running', 'Stopped') ORDER BY seq ASC", [group._id])).rows.map(rowToVm);
   const count = members.length;
   const load = group.currentLoad;
 
@@ -263,10 +285,10 @@ async function evaluateGroup(group, { force = false } = {}) {
     const nextIndex = members.reduce((m, v) => Math.max(m, Number((v.name.match(/-(\d+)$/) || [0, 0])[1]) || 0), 0) + 1;
     const r = await spawnMember(group, nextIndex, { username: 'system', role: 'system' }, 'scale_up');
     if (r.ok) {
-      await col('autoscale').updateOne({ _id: group._id }, { $set: { lastActionAt: new Date(), lastAction: `scale_up:${r.vm.name}` } });
+      await Q('UPDATE autoscale SET last_action_at = now(), last_action = $1 WHERE id = $2', [`scale_up:${r.vm.name}`, group._id]);
       return { action: 'scale_up', vm: r.vm };
     }
-    await col('autoscale').updateOne({ _id: group._id }, { $set: { lastActionAt: new Date(), lastAction: `scale_up_rejected:${r.reason}` } });
+    await Q('UPDATE autoscale SET last_action_at = now(), last_action = $1 WHERE id = $2', [`scale_up_rejected:${r.reason}`, group._id]);
     return { action: 'scale_up_rejected', reason: r.reason };
   }
   if (load < group.threshold - group.band && count > group.minCount) {
@@ -278,7 +300,7 @@ async function evaluateGroup(group, { force = false } = {}) {
       message: `Auto-scale removed "${victim.name}" from "${group.name}" (avg CPU ${fmt(load)}% < ${fmt(group.threshold - group.band)}%)`,
       meta: { groupId: group._id, load, threshold: group.threshold },
     });
-    await col('autoscale').updateOne({ _id: group._id }, { $set: { lastActionAt: new Date(), lastAction: `scale_down:${victim.name}` } });
+    await Q('UPDATE autoscale SET last_action_at = now(), last_action = $1 WHERE id = $2', [`scale_down:${victim.name}`, group._id]);
     return { action: 'scale_down', vmName: victim.name };
   }
   return { action: 'noop' };
@@ -288,10 +310,12 @@ async function setGroupLoad(id, body) {
   const g = await getGroupDoc(id);
   const load = Number(body.load);
   if (!Number.isFinite(load) || load < 0 || load > 100) throw new HttpError(400, 'load must be a number between 0 and 100');
-  const update = { currentLoad: load };
+  const update = { current_load: load };
   if (body.simulate !== undefined) update.simulate = Boolean(body.simulate);
   else if (body.pin !== false) update.simulate = false;
-  await col('autoscale').updateOne({ _id: id }, { $set: update });
+  const keys = Object.keys(update);
+  const sets = keys.map((k, i) => `${k} = $${i + 1}`).join(', ');
+  await Q(`UPDATE autoscale SET ${sets} WHERE id = $${keys.length + 1}`, [...keys.map((k) => update[k]), id]);
   const fresh = await getGroupDoc(id);
   const result = await evaluateGroup(fresh, { force: true });
   return { group: await getGroup(id), evaluation: result };
@@ -324,29 +348,34 @@ async function patchGroup(id, body, actor) {
     const max = update.maxCount ?? g.maxCount;
     if (max < min || max < 1) throw new HttpError(400, 'require minCount <= maxCount and maxCount >= 1');
   }
-  if (Object.keys(update).length) await col('autoscale').updateOne({ _id: id }, { $set: update });
+  const colOf = { threshold: 'threshold', band: 'band', minCount: 'min_count', maxCount: 'max_count', enabled: 'enabled', simulate: 'simulate' };
+  const keys = Object.keys(update);
+  if (keys.length) {
+    const sets = keys.map((k, i) => `${colOf[k]} = $${i + 1}`).join(', ');
+    await Q(`UPDATE autoscale SET ${sets} WHERE id = $${keys.length + 1}`, [...keys.map((k) => update[k]), id]);
+  }
   return getGroup(id);
 }
 
 async function deleteGroup(id, actor) {
   const g = await getGroupDoc(id);
   if (actor.role === 'tenant' && g.tenantId !== actor.tenantId) throw new HttpError(403, 'You do not have access to this group');
-  const members = await col('vms').find({ groupId: id, state: { $in: ['Running', 'Stopped'] } }).toArray();
+  const members = (await Q("SELECT * FROM vms WHERE group_id = $1 AND state IN ('Running', 'Stopped') ORDER BY seq ASC", [id])).rows.map(rowToVm);
   for (const vm of members) await terminateVm(vm, actor);
-  await col('autoscale').deleteOne({ _id: id });
+  await Q('DELETE FROM autoscale WHERE id = $1', [id]);
   await logEvent({ type: 'autoscale.group_deleted', actor, tenantId: g.tenantId, message: `Auto-scaling group "${g.name}" deleted; ${members.length} member VM(s) terminated`, meta: { groupId: id } });
   return { deleted: true, terminated: members.length };
 }
 
 /** Background simulation tick: random-walk load for simulated groups, then evaluate. */
 async function autoscaleTick() {
-  const groups = await col('autoscale').find({ enabled: true }).toArray();
+  const groups = (await Q('SELECT * FROM autoscale WHERE enabled = true ORDER BY seq ASC', [])).rows.map(rowToGroup);
   for (const g of groups) {
     let fresh = g;
     if (g.simulate) {
       const step = (Math.random() * 26 - 13);
       const next = Number(clamp(g.currentLoad + step, 5, 98).toFixed(1));
-      await col('autoscale').updateOne({ _id: g._id }, { $set: { currentLoad: next } });
+      await Q('UPDATE autoscale SET current_load = $1 WHERE id = $2', [next, g._id]);
       fresh = { ...g, currentLoad: next };
     }
     await evaluateGroup(fresh, { force: false });
@@ -360,18 +389,24 @@ async function recordUtilization() {
   const hosts = await getHostsWithUsage();
   if (hosts.length) {
     const ts = new Date();
-    await col('utilization').insertMany(hosts.map((h) => ({ ts, hostId: h.id, cpuPct: h.usagePct.vcpu, ramPct: h.usagePct.ram, state: h.state })));
+    const params = [];
+    const values = [];
+    hosts.forEach((h, i) => {
+      const b = i * 5;
+      values.push(`($${b + 1}, $${b + 2}, $${b + 3}, $${b + 4}, $${b + 5})`);
+      params.push(ts, h.id, h.usagePct.vcpu, h.usagePct.ram, h.state);
+    });
+    await Q(`INSERT INTO utilization (ts, host_id, cpu_pct, ram_pct, state) VALUES ${values.join(', ')}`, params);
   }
-  const range = await col('utilization').find({}).sort({ ts: 1 }).skip(0).limit(1).toArray();
   const cutoff = new Date(Date.now() - 24 * 3600 * 1000);
-  await col('utilization').deleteMany({ ts: { $lt: cutoff } });
-  const total = await col('utilization').countDocuments();
+  await Q('DELETE FROM utilization WHERE ts < $1', [cutoff]);
+  const cnt = await Q('SELECT count(*)::int AS n FROM utilization', []);
+  const total = Number(cnt.rows[0].n);
   if (total > config.heatmap.maxSamples) {
     const extra = total - config.heatmap.maxSamples;
-    const old = await col('utilization').find({}).sort({ ts: 1 }).limit(extra).toArray();
-    if (old.length) await col('utilization').deleteMany({ _id: { $in: old.map((o) => o._id) } });
+    await Q('DELETE FROM utilization WHERE seq IN (SELECT seq FROM utilization ORDER BY ts ASC, seq ASC LIMIT $1)', [extra]);
   }
-  return range.length;
+  return total;
 }
 
 async function getHeatmap({ bucketMinutes = 30, hours = 24 } = {}) {
@@ -387,18 +422,18 @@ async function getHeatmap({ bucketMinutes = 30, hours = 24 } = {}) {
     const d = new Date(t);
     cols.push({ start: new Date(t).toISOString(), label: `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}` });
   }
-  const samples = await col('utilization').find({ ts: { $gte: new Date(start) } }).toArray();
+  const samples = (await Q('SELECT host_id, cpu_pct, ram_pct, state, ts FROM utilization WHERE ts >= $1', [new Date(start)])).rows;
   const ids = hostIds();
   const hostRows = ids.map((id) => ({ hostId: id, cells: cols.map(() => null) }));
   const idx = new Map(ids.map((id, i) => [id, i]));
   for (const s of samples) {
-    const row = idx.get(s.hostId);
+    const row = idx.get(s.host_id);
     if (row === undefined) continue;
     const c = Math.floor((new Date(s.ts).getTime() - start) / bucketMs);
     if (c < 0 || c >= cols.length) continue;
     const cell = hostRows[row].cells[c] || (hostRows[row].cells[c] = { cpuSum: 0, ramSum: 0, n: 0, off: 0 });
-    cell.cpuSum += s.cpuPct;
-    cell.ramSum += s.ramPct;
+    cell.cpuSum += s.cpu_pct;
+    cell.ramSum += s.ram_pct;
     cell.n += 1;
     if (s.state === 'off') cell.off += 1;
   }

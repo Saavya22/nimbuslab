@@ -22,7 +22,7 @@ pids/
 coverage/
 .nyc_output/
 .cache/
-.mongo-binaries/
+.pglite/
 
 # editors and OS
 .vscode/

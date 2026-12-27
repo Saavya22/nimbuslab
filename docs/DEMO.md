@@ -1,6 +1,6 @@
 # NimbusLab — demo video script & viva checklist
 
-A 2–3 minute screen recording should hit every rubric row once. Record at 1440×900 (or 1280×720), use the **admin** account for the first two minutes and switch to a **tenant** for the last 30 seconds. Before recording, wake the backend by opening `/health` once (Render free sleeps after 15 idle minutes).
+A 2–3 minute screen recording should hit every rubric row once. Record at 1440×900 (or 1280×720), use the **admin** account for the first two minutes and switch to a **tenant** for the last 30 seconds. Before recording, open `/health` and the live URL once: Vercel Functions scale to zero and Neon scales to zero after 5 idle minutes, so this wakes both and removes cold-start delay from the video.
 
 ## Before you hit record
 
@@ -12,7 +12,7 @@ A 2–3 minute screen recording should hit every rubric row once. Record at 1440
 
 | Time | Screen | Do / say |
 |---|---|---|
-| 0:00–0:15 | **Login** | "NimbusLab is a mini IaaS console. It runs on three free managed layers: a static SPA on Vercel, a stateless Express API on Render, and MongoDB Atlas M0 for all state. The API has no disk — everything survives a restart." Click **Use** next to `admin` / `admin123`. |
+| 0:00–0:15 | **Login** | "NimbusLab is a mini IaaS console. It runs on free managed layers: a static SPA on Vercel's CDN, a stateless Express API running as a Vercel Function in the same project, and Neon Postgres for all state. The function has no disk — everything survives a cold start or redeploy." Click **Use** next to `admin` / `admin123`. |
 | 0:15–0:40 | **Overview** | "Four simulated hosts, 16 cores and 32 GB each, 1.5× CPU overcommit so 24 vCPU per host, RAM is never overcommitted. Best-Fit is the default policy. Here is allocated versus free capacity and recent activity." |
 | 0:40–1:00 | **Hosts** | Show the host cards (physical vs virtual capacity, used/free bars, VMs on each host). Flip **First-Fit / Best-Fit** with the segment control — toast confirms the policy is persisted and logged. |
 | 1:00–1:30 | **Create VM** | Use the **AI size helper** sample "a Linux machine for a Python lab of 40 students" → *Interpret request* → it fills 8 vCPU / 16 GB / Ubuntu 24.04 and shows the rationale. Pick tenant `cse-lab`, name it `python-lab-01`, submit → success banner names the host chosen by Best-Fit. Then try to over-ask: 24 vCPU / 32 GB until rejected — the error is exact: **`no host has 32 GB free RAM`** (with the largest free capacity in the detail line). |
@@ -31,15 +31,16 @@ A 2–3 minute screen recording should hit every rubric row once. Record at 1440
 | "Where is the rejection message built?" | `engine.js` → `rejectionReason()` | `no host has <X> GB free RAM` (RAM first, never overcommitted) or `no host has <X> vCPU free`; logged as `vm.create.rejected`; returned as HTTP 409 `{error, rejected, policy, reason, detail}`. |
 | "How does a stopped VM behave on restart?" | `engine.js` → `startVm()` | Stopped frees vCPU/RAM but keeps `hostId`. If the host no longer fits, restart auto-migrates to another host (logs `vm.start` + `vm.migrate`) or returns 409 with the reason and stays Stopped. |
 | "How is the bill computed?" | `engine.js` → `getBill()` | Fold `vm.start` / `vm.stop` / `vm.terminate` events per VM; open periods priced to now; each period = vCPU × hours × 3 + GB × hours × 0.5. Migrations and stopped time add nothing. |
-| "What happens when the API restarts?" | `db.js`, `server.js`, `seed.js` | Render's disk is wiped; the process holds no required state. On boot it connects to Atlas, ensures indexes, upserts the seed without wiping data, restarts timers. Tokens survive because they are HMAC-signed with `JWT_SECRET`. |
+| "What happens when a function cold-starts or redeploys?" | `api/index.js`, `bootstrap.js`, `db.js`, `seed.js` | Vercel Functions keep no disk and no session; `api/index.js` calls `ensureReady()` once per instance: connect the `pg` pool to Neon → `CREATE TABLE IF NOT EXISTS` under `pg_advisory_xact_lock` → idempotent upserts of hosts/tenants/users/settings (never wipes data) → tick clock in `runtime_ticks`. Tokens survive because they are HMAC-signed with `JWT_SECRET`. Background jobs are opportunistic ticks claimed atomically in `runtime_ticks`. |
+| "How are Vercel and Neon connected?" | `vercel.json`, `api/index.js`, `db.js` | One Vercel project serves `frontend/` from the CDN and routes `/health` + `/api/*` to `api/index.js`; Neon's pooled connection string is in the Vercel env var `DATABASE_URL` (set by the Marketplace integration or manually); `db.js` opens a small `pg` pool over TLS. No secrets in the repo. |
 | "Show tenant isolation." | `app.js` (`filter.tenantId`, `denyTenant`, `requireAdmin`), `engine.js` | Tenant token pins `tenantId`; list/bill/events/autoscale queries are filtered server-side; foreign tenant bill → 403; tenant calling `migrate` → 403; admin-only routes guarded. |
-| "What fails at 800 users?" | README §5 | First Render's single free instance (cold start ~1 min, then event-loop saturation → 502/504); then Atlas M0 shared CPU/IOPS under polling (~80 req/s) and fold-on-read bills; then placement would need transactions across instances. Fix = stateless scale-out (more instances / serverless), cached/less polling, atomic reservation, larger Atlas tier. |
-| "Make a small live change." | `config.js`, Render env, redeploy | e.g. change `CPU_OVERCOMMIT` to `2` (48 vCPU/host) or `RATE_VCPU` to `4`, or edit `config.js` and push → Render redeploys automatically; `/api/meta`, `/api/hosts`, the UI and new bills reflect it. Or flip the placement policy on the Hosts page (no deploy needed). |
+| "What fails at 800 users?" | README §5 | First the Vercel Hobby function allowance (800 dashboards polling every 10 s ≈ 80 req/s ≈ 288k calls/hour: the statement's 100k calls/month go in ~21 minutes; current Hobby guidelines of 1M invocations in ~3.5 hours, plus active-CPU limits) — the Hobby team pauses, never bills. Then Neon Free 100 CU-hours / 1 GB / 5 GB egress if load never lets compute sleep, and fold-on-read bills. Writes serialise on `FOR UPDATE` host rows (correct, but a global lock); each request also runs two tiny tick-claim queries. Fix = paid Vercel allowance, less polling/caching, ticks on a scheduler, bigger Neon compute/read replica; placement is already transactional. |
+| "Make a small live change." | `config.js`, Vercel env, redeploy | e.g. change `CPU_OVERCOMMIT` to `2` (48 vCPU/host) or `RATE_VCPU` to `4` in `config.js` and push → Vercel auto-deploys; or change the env var in Vercel and click **Deployments → ⋯ → Redeploy** (env changes need a new deployment). `/api/meta`, `/api/hosts`, the UI and new bills reflect it after the first request re-syncs host capacity. Or flip the placement policy on the Hosts page (no deploy needed). |
 
 ## Useful commands
 
 ```powershell
-# API tests (in-memory DB, port 4399)
+# API tests (embedded PGlite Postgres, port 4399)
 cd backend
 $env:TEST_PORT = '4399'
 node test/api.test.js
@@ -49,13 +50,14 @@ cd backend
 npm install
 npm start          # http://localhost:4000
 
-# Check the deployed health endpoint
-curl https://YOUR-SERVICE.onrender.com/health
+# Check the deployed health endpoint (commit must equal git rev-parse HEAD)
+curl https://YOUR-APP.vercel.app/health
 ```
 
 ## Common evaluator "gotchas"
 
-- **First load after idle is slow (30–60 s).** Render's free instance sleeps after 15 minutes. Wait for the login screen — do not reload repeatedly.
-- **Frontend points at the wrong API.** Open `https://YOUR-APP.vercel.app/?api=https://YOUR-SERVICE.onrender.com` once, or set `apiBase` in `frontend/config.js`.
-- **CORS error in the browser console.** Set `CORS_ORIGINS` on Render to your Vercel origin (comma-separated for several) or `*`.
-- **`/health` shows the wrong commit.** `COMMIT_SHA` env overrides `RENDER_GIT_COMMIT`; remove it so Render's own commit is reported.
+- **First load after idle is slow (1–2 s).** Vercel Functions scale to zero and Neon's free compute scales to zero after 5 minutes idle; the first request wakes both and may take a little longer. Wait for the login screen — do not reload repeatedly.
+- **Frontend points at the wrong API.** The single Vercel project is same-origin, so `frontend/config.js` must keep `apiBase: ''`. If this browser previously saved an old API URL with `?api=...` in localStorage, open `https://YOUR-APP.vercel.app/?api=` once to clear it (or use a fresh browser profile).
+- **CORS error in the browser console.** Not expected on the single Vercel project (same origin). If you point a different frontend at this API, set `CORS_ORIGINS` in Vercel to that origin and redeploy.
+- **`/health` returns 503.** `DATABASE_URL` is missing/wrong or Neon is unreachable. Fix it in Vercel → Project → Settings → Environment Variables and **Redeploy** (env changes only apply to new deployments).
+- **`/health` shows `dev` or the wrong commit.** `COMMIT_SHA` env overrides `VERCEL_GIT_COMMIT_SHA`, so leave `COMMIT_SHA` unset; deploy from GitHub (not a CLI folder without Git); make sure **Enable access to System Environment Variables** is ticked in Project → Settings → Environment Variables; redeploy and check the Production deployment URL.

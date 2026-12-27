@@ -1,21 +1,24 @@
 /**
- * NimbusLab backend entry point.
- * Boots DB → indexes → seed → background jobs → HTTP server.
+ * NimbusLab backend entry point for LOCAL development (and any long-running
+ * Node host). Vercel does not run this file — it uses /api/index.js, which
+ * shares the same Express app and bootstrap logic.
+ *
+ * Boots DB → schema → seed → background timers → HTTP server.
  */
-require('dotenv').config();
+const path = require('path');
+require('dotenv').config({
+  path: [path.resolve(__dirname, '..', '.env'), path.resolve(__dirname, '..', '..', '.env')],
+});
 const { config } = require('./config');
 const db = require('./db');
-const { seed } = require('./seed');
+const { ensureReady } = require('./bootstrap');
 const app = require('./app');
 const B = require('./bonus');
 
 async function main() {
-  await db.connect();
-  await db.ensureIndexes();
-  await seed();
-  await B.recordUtilization().catch(() => {});
+  await ensureReady();
 
-  // Background jobs are opportunistic: all real state lives in MongoDB.
+  // Background jobs are opportunistic: all real state lives in Postgres.
   const heatTimer = setInterval(() => B.recordUtilization().catch((e) => console.error('[heatmap]', e.message)), config.heatmap.sampleMs);
   const autoTimer = setInterval(() => B.autoscaleTick().catch((e) => console.error('[autoscale]', e.message)), config.autoscale.tickMs);
   if (heatTimer.unref) heatTimer.unref();

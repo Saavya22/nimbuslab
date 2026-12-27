@@ -105,7 +105,7 @@ function showLogin(notice) {
           <div class="ticker"><div class="ticker__track">
             ${'<span>Virtualization</span><span>Resource pooling</span><span>Multi-tenancy</span><span>On-demand self-service</span><span>Measured service</span><span>Elasticity</span>'.repeat(2)}
           </div></div>
-          <div class="login__left-foot"><span>ABES Engineering College · Dept. of CSE</span><span>Node.js · MongoDB Atlas · Vercel</span></div>
+          <div class="login__left-foot"><span>ABES Engineering College · Dept. of CSE</span><span>Node.js · Neon Postgres · Vercel</span></div>
         </div>
       </section>
 
@@ -136,7 +136,7 @@ function showLogin(notice) {
               </div>`).join('')}
           </div>
         </form>
-        <div class="login__foot">Stateless API · MongoDB Atlas · Free tier only</div>
+        <div class="login__foot">Serverless API · Neon Postgres · Free tier only</div>
       </section>
     </div>`;
 

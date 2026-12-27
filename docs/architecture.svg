@@ -15,8 +15,8 @@
   <rect x="50" y="38" width="26" height="3" fill="#ff3b00"/>
   <text x="86" y="43" font-family="Consolas, monospace" font-size="13" letter-spacing="2.4" fill="#74726b">NIMBUSLAB · CLOUD HACKATHON 2026 · PROBLEM 1 · SYSTEM ARCHITECTURE</text>
   <text x="50" y="100" font-size="48" font-weight="800" letter-spacing="-1.6" fill="#0b0b0b">Three managed layers. No server-side state.</text>
-  <text x="50" y="134" font-size="16.5" fill="#55534d">Browser SPA on Vercel · stateless Express API on Render · MongoDB Atlas for hosts, VMs and the append-only event log. Free tiers only.</text>
-  <text x="1390" y="43" text-anchor="end" font-family="Consolas, monospace" font-size="12" letter-spacing="1.6" fill="#74726b">GITHUB → VERCEL (frontend/) · RENDER (backend/) · ATLAS</text>
+  <text x="50" y="134" font-size="16.5" fill="#55534d">Browser SPA + serverless Express API on one Vercel project · Neon Postgres for hosts, VMs and the append-only event log. Free tiers only.</text>
+  <text x="1390" y="43" text-anchor="end" font-family="Consolas, monospace" font-size="12" letter-spacing="1.6" fill="#74726b">GITHUB → VERCEL (frontend/ + api/) → NEON</text>
   <line x1="50" y1="154" x2="1390" y2="154" stroke="#0b0b0b" stroke-width="1.5"/>
 
   <!-- ============================ CLIENT ============================ -->
@@ -44,8 +44,8 @@
 
     <rect x="68" y="552" width="264" height="76" fill="#f2f1ec" stroke="#c9c7bf"/>
     <text x="80" y="574" font-family="Consolas, monospace" font-size="10.5" letter-spacing="1.2" fill="#74726b">STATIC ASSETS ONLY</text>
-    <text x="80" y="593" font-size="12.5" fill="#1c1c1a">Vercel builds nothing: index.html, css,</text>
-    <text x="80" y="610" font-size="12.5" fill="#1c1c1a">js + config.js are served from the CDN.</text>
+    <text x="80" y="593" font-size="12.5" fill="#1c1c1a">Vercel serves index.html, css, js</text>
+    <text x="80" y="610" font-size="12.5" fill="#1c1c1a">and config.js from its global CDN.</text>
 
     <text x="68" y="654" font-family="Consolas, monospace" font-size="10" letter-spacing="0.8" fill="#74726b">VERCEL HOBBY: 100 GB TRANSFER / MO</text>
     <text x="68" y="668" font-family="Consolas, monospace" font-size="10" letter-spacing="0.8" fill="#74726b">PAUSES WHEN EXHAUSTED · NEVER BILLED</text>
@@ -65,8 +65,8 @@
   <g>
     <rect x="470" y="186" width="500" height="590" fill="#ffffff" stroke="#0b0b0b" stroke-width="2"/>
     <rect x="470" y="186" width="500" height="46" fill="#0b0b0b"/>
-    <text x="486" y="209" font-family="Consolas, monospace" font-size="12.5" font-weight="700" letter-spacing="1.6" fill="#f2f1ec">APPLICATION · RENDER FREE WEB SERVICE</text>
-    <text x="486" y="223" font-family="Consolas, monospace" font-size="10" letter-spacing="1.4" fill="#a3a198">PLATFORM AS A SERVICE · NODE.JS 20 · EXPRESS · STATELESS</text>
+    <text x="486" y="209" font-family="Consolas, monospace" font-size="12.5" font-weight="700" letter-spacing="1.6" fill="#f2f1ec">APPLICATION · VERCEL FUNCTIONS (HOBBY)</text>
+    <text x="486" y="223" font-family="Consolas, monospace" font-size="10" letter-spacing="1.4" fill="#a3a198">PLATFORM AS A SERVICE · NODE.JS · EXPRESS · STATELESS</text>
 
     <text x="486" y="266" font-size="21" font-weight="800" letter-spacing="-0.4" fill="#0b0b0b">NimbusLab REST API</text>
     <rect x="832" y="248" width="122" height="24" fill="#0b0b0b"/>
@@ -108,19 +108,19 @@
 
     <!-- jobs -->
     <rect x="486" y="666" width="468" height="62" fill="#f2f1ec" stroke="#c9c7bf" stroke-dasharray="5 4"/>
-    <text x="498" y="684" font-family="Consolas, monospace" font-size="10.5" font-weight="700" letter-spacing="1.2" fill="#74726b">06 · BACKGROUND JOBS (IN-PROCESS TIMERS)</text>
-    <text x="498" y="701" font-size="11.5" fill="#1c1c1a">Heatmap sampler + auto-scale tick run in-process; results go to Atlas.</text>
-    <text x="498" y="717" font-size="11.5" fill="#1c1c1a">A restart loses nothing: the next instance resumes from the database.</text>
+    <text x="498" y="684" font-family="Consolas, monospace" font-size="10.5" font-weight="700" letter-spacing="1.2" fill="#74726b">06 · BACKGROUND JOBS (OPPORTUNISTIC TICKS)</text>
+    <text x="498" y="701" font-size="11.5" fill="#1c1c1a">Heatmap sampler + auto-scale tick run on requests, throttled by a</text>
+    <text x="498" y="717" font-size="11.5" fill="#1c1c1a">Postgres tick clock; results go to Neon. A cold start simply resumes.</text>
 
-    <text x="486" y="746" font-family="Consolas, monospace" font-size="10.5" letter-spacing="0.8" fill="#74726b">RENDER FREE: 750 INSTANCE-HOURS / MO · SLEEPS AFTER 15 MIN IDLE</text>
-    <text x="486" y="760" font-family="Consolas, monospace" font-size="10.5" letter-spacing="0.8" fill="#74726b">COLD START ~1 MIN · NO LOCAL DISK STATE · CONFIG VIA ENV ONLY</text>
+    <text x="486" y="746" font-family="Consolas, monospace" font-size="10.5" letter-spacing="0.8" fill="#74726b">VERCEL FUNCTIONS: 100 GB-HOURS · 100K CALLS / MO · SCALES TO ZERO</text>
+    <text x="486" y="760" font-family="Consolas, monospace" font-size="10.5" letter-spacing="0.8" fill="#74726b">NO LOCAL DISK STATE · CONFIG VIA ENV ONLY · /health RETURNS THE COMMIT</text>
   </g>
 
   <!-- ============================ ARROW API → DB ============================ -->
   <g>
     <line x1="972" y1="430" x2="1082" y2="430" stroke="#0b0b0b" stroke-width="2.5" marker-end="url(#arrow)"/>
-    <text x="1030" y="404" text-anchor="middle" font-family="Consolas, monospace" font-size="10" font-weight="700" letter-spacing="0.5" fill="#0b0b0b">MONGODB DRIVER</text>
-    <text x="1030" y="419" text-anchor="middle" font-family="Consolas, monospace" font-size="10" letter-spacing="0.5" fill="#74726b">TLS · SRV URI</text>
+    <text x="1030" y="404" text-anchor="middle" font-family="Consolas, monospace" font-size="10" font-weight="700" letter-spacing="0.5" fill="#0b0b0b">POSTGRES DRIVER</text>
+    <text x="1030" y="419" text-anchor="middle" font-family="Consolas, monospace" font-size="10" letter-spacing="0.5" fill="#74726b">TLS · POOLED URL</text>
     <text x="1030" y="451" text-anchor="middle" font-family="Consolas, monospace" font-size="10" letter-spacing="0.5" fill="#74726b">read + write</text>
     <text x="1030" y="466" text-anchor="middle" font-family="Consolas, monospace" font-size="10" letter-spacing="0.5" fill="#74726b">on every request</text>
   </g>
@@ -129,41 +129,43 @@
   <g>
     <rect x="1090" y="186" width="300" height="560" fill="#ffffff" stroke="#0b0b0b" stroke-width="2"/>
     <rect x="1090" y="186" width="300" height="46" fill="#0b0b0b"/>
-    <text x="1106" y="209" font-family="Consolas, monospace" font-size="12.5" font-weight="700" letter-spacing="1.6" fill="#f2f1ec">DATA · MONGODB ATLAS M0</text>
+    <text x="1106" y="209" font-family="Consolas, monospace" font-size="12.5" font-weight="700" letter-spacing="1.6" fill="#f2f1ec">DATA · NEON POSTGRES (FREE)</text>
     <text x="1106" y="223" font-family="Consolas, monospace" font-size="10" letter-spacing="1.4" fill="#a3a198">DATABASE AS A SERVICE · REQUIRED LAYER</text>
 
-    <text x="1108" y="270" font-size="21" font-weight="800" letter-spacing="-0.4" fill="#0b0b0b">nimbuslab</text>
-    <text x="1108" y="289" font-family="Consolas, monospace" font-size="11" letter-spacing="1.2" fill="#74726b">ONE DATABASE · 8 COLLECTIONS</text>
+    <text x="1108" y="270" font-size="21" font-weight="800" letter-spacing="-0.4" fill="#0b0b0b">neondb</text>
+    <text x="1108" y="289" font-family="Consolas, monospace" font-size="11" letter-spacing="1.2" fill="#74726b">ONE DATABASE · 9 TABLES</text>
     <line x1="1108" y1="302" x2="1372" y2="302" stroke="#c9c7bf"/>
 
     <g font-family="Consolas, monospace" font-size="12.5">
-      <text x="1108" y="328" font-weight="700" fill="#0b0b0b">hosts</text>
-      <text x="1186" y="328" fill="#55534d" font-family="Segoe UI, Arial, sans-serif" font-size="12">4 hosts · capacity · on/off</text>
-      <text x="1108" y="357" font-weight="700" fill="#0b0b0b">vms</text>
-      <text x="1186" y="357" fill="#55534d" font-family="Segoe UI, Arial, sans-serif" font-size="12">name, tenant, size, state, host</text>
-      <text x="1108" y="386" font-weight="700" fill="#ff3b00">events</text>
-      <text x="1186" y="386" fill="#55534d" font-family="Segoe UI, Arial, sans-serif" font-size="12">append-only log (source of bills)</text>
-      <text x="1108" y="415" font-weight="700" fill="#0b0b0b">users</text>
-      <text x="1186" y="415" fill="#55534d" font-family="Segoe UI, Arial, sans-serif" font-size="12">admin + tenant logins (scrypt)</text>
-      <text x="1108" y="444" font-weight="700" fill="#0b0b0b">tenants</text>
-      <text x="1186" y="444" fill="#55534d" font-family="Segoe UI, Arial, sans-serif" font-size="12">4 demo tenants</text>
-      <text x="1108" y="473" font-weight="700" fill="#0b0b0b">settings</text>
-      <text x="1186" y="473" fill="#55534d" font-family="Segoe UI, Arial, sans-serif" font-size="12">active placement policy</text>
-      <text x="1108" y="502" font-weight="700" fill="#0b0b0b">autoscale</text>
-      <text x="1186" y="502" fill="#55534d" font-family="Segoe UI, Arial, sans-serif" font-size="12">group templates + simulated load</text>
-      <text x="1108" y="531" font-weight="700" fill="#0b0b0b">utilization</text>
-      <text x="1186" y="531" fill="#55534d" font-family="Segoe UI, Arial, sans-serif" font-size="12">heatmap samples (last 24 h)</text>
+      <text x="1108" y="326" font-weight="700" fill="#0b0b0b">hosts</text>
+      <text x="1204" y="326" fill="#55534d" font-family="Segoe UI, Arial, sans-serif" font-size="12">4 hosts · capacity · on/off</text>
+      <text x="1108" y="352" font-weight="700" fill="#0b0b0b">vms</text>
+      <text x="1204" y="352" fill="#55534d" font-family="Segoe UI, Arial, sans-serif" font-size="12">name, tenant, size, state, host</text>
+      <text x="1108" y="378" font-weight="700" fill="#ff3b00">events</text>
+      <text x="1204" y="378" fill="#55534d" font-family="Segoe UI, Arial, sans-serif" font-size="12">append-only log → bills</text>
+      <text x="1108" y="404" font-weight="700" fill="#0b0b0b">users</text>
+      <text x="1204" y="404" fill="#55534d" font-family="Segoe UI, Arial, sans-serif" font-size="12">admin + tenant logins (scrypt)</text>
+      <text x="1108" y="430" font-weight="700" fill="#0b0b0b">tenants</text>
+      <text x="1204" y="430" fill="#55534d" font-family="Segoe UI, Arial, sans-serif" font-size="12">4 demo tenants</text>
+      <text x="1108" y="456" font-weight="700" fill="#0b0b0b">settings</text>
+      <text x="1204" y="456" fill="#55534d" font-family="Segoe UI, Arial, sans-serif" font-size="12">active placement policy</text>
+      <text x="1108" y="482" font-weight="700" fill="#0b0b0b">autoscale</text>
+      <text x="1204" y="482" fill="#55534d" font-family="Segoe UI, Arial, sans-serif" font-size="12">group templates + simulated load</text>
+      <text x="1108" y="508" font-weight="700" fill="#0b0b0b">utilization</text>
+      <text x="1204" y="508" fill="#55534d" font-family="Segoe UI, Arial, sans-serif" font-size="12">heatmap samples (last 24 h)</text>
+      <text x="1108" y="534" font-weight="700" fill="#0b0b0b">runtime_ticks</text>
+      <text x="1204" y="534" fill="#55534d" font-family="Segoe UI, Arial, sans-serif" font-size="12">tick clock for serverless jobs</text>
     </g>
 
     <rect x="1108" y="552" width="264" height="94" fill="#f2f1ec" stroke="#c9c7bf"/>
     <text x="1120" y="574" font-family="Consolas, monospace" font-size="10.5" letter-spacing="1.2" fill="#74726b">WHY IT SURVIVES REDEPLOY</text>
-    <text x="1120" y="593" font-size="12.5" fill="#1c1c1a">Render wipes its local disk on restart,</text>
-    <text x="1120" y="610" font-size="12.5" fill="#1c1c1a">so nothing lives there. Hosts, VMs,</text>
-    <text x="1120" y="626" font-size="12.5" fill="#1c1c1a">events, settings and bills are all</text>
-    <text x="1120" y="641" font-size="12.5" fill="#1c1c1a">rebuilt from this cluster.</text>
+    <text x="1120" y="593" font-size="12.5" fill="#1c1c1a">Vercel Functions keep no disk, so no</text>
+    <text x="1120" y="610" font-size="12.5" fill="#1c1c1a">state lives there. Hosts, VMs, events,</text>
+    <text x="1120" y="626" font-size="12.5" fill="#1c1c1a">settings and bills are all rebuilt</text>
+    <text x="1120" y="641" font-size="12.5" fill="#1c1c1a">from Neon after any cold start.</text>
 
-    <text x="1108" y="668" font-family="Consolas, monospace" font-size="10.5" letter-spacing="0.8" fill="#74726b">M0 FREE FOREVER · 512 MB · NO CARD</text>
-    <text x="1108" y="682" font-family="Consolas, monospace" font-size="10.5" letter-spacing="0.8" fill="#74726b">REQUIRED PERSISTENCE LAYER</text>
+    <text x="1108" y="668" font-family="Consolas, monospace" font-size="10.5" letter-spacing="0.8" fill="#74726b">NEON FREE · 1 GB · 100 COMPUTE-HRS/MO</text>
+    <text x="1108" y="682" font-family="Consolas, monospace" font-size="10.5" letter-spacing="0.8" fill="#74726b">NO CARD · SCALES TO ZERO AFTER 5 MIN</text>
     <text x="1108" y="704" font-family="Consolas, monospace" font-size="10.5" letter-spacing="0.8" fill="#0b0b0b">FAILS FIRST AT SCALE — SEE README</text>
   </g>
 
@@ -181,7 +183,7 @@
   <g>
     <line x1="50" y1="932" x2="1390" y2="932" stroke="#0b0b0b" stroke-width="1.5"/>
     <text x="50" y="956" font-family="Consolas, monospace" font-size="11.5" letter-spacing="0.8" fill="#74726b">REQUEST FLOW</text>
-    <text x="168" y="956" font-size="13" fill="#0b0b0b">Browser → authenticate (Bearer token) → engine validates + places → MongoDB write + event appended → JSON response → SPA re-renders</text>
+    <text x="168" y="956" font-size="13" fill="#0b0b0b">Browser → authenticate (Bearer token) → engine validates + places → Postgres transaction + event appended → JSON response → SPA re-renders</text>
     <text x="1390" y="956" text-anchor="end" font-family="Consolas, monospace" font-size="11" letter-spacing="1" fill="#ff3b00">VIVA · 27 DEC 2026</text>
   </g>
 </svg>

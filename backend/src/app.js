@@ -6,7 +6,8 @@ const fs = require('fs');
 const express = require('express');
 const cors = require('cors');
 const { config } = require('./config');
-const { col } = require('./db');
+const db = require('./db');
+const { rowToVm, rowToEvent, rowToTenant, rowToUser } = require('./mappers');
 const { TENANTS } = require('./seed');
 const { verifyPassword, signToken, attachUser, requireAuth, requireAdmin } = require('./auth');
 const E = require('./engine');
@@ -52,7 +53,8 @@ app.get('/api/meta', wrap(async (_req, res) => {
 app.post('/api/auth/login', wrap(async (req, res) => {
   const { username, password } = req.body || {};
   if (!username || !password) throw new HttpError(400, 'username and password are required');
-  const user = await col('users').findOne({ username: String(username).trim().toLowerCase() });
+  const urow = (await db.query('SELECT * FROM users WHERE username = $1', [String(username).trim().toLowerCase()])).rows[0];
+  const user = rowToUser(urow);
   if (!user || !verifyPassword(password, user.passwordHash)) throw new HttpError(401, 'Invalid username or password');
   const payload = { sub: user._id.toString(), username: user.username, role: user.role, tenantId: user.tenantId || null, displayName: user.displayName };
   res.json({ token: signToken(payload), user: payload });
@@ -99,11 +101,21 @@ app.patch('/api/settings', requireAdmin, wrap(async (req, res) => {
 // VMs
 // ---------------------------------------------------------------------------
 app.get('/api/vms', wrap(async (req, res) => {
-  const filter = {};
-  if (!isAdmin(req)) filter.tenantId = req.user.tenantId;
-  else if (req.query.tenantId) filter.tenantId = String(req.query.tenantId);
-  if (req.query.state) filter.state = String(req.query.state);
-  const vms = await col('vms').find(filter).sort({ createdAt: -1 }).toArray();
+  const where = [];
+  const params = [];
+  let tenantFilter = null;
+  if (!isAdmin(req)) tenantFilter = req.user.tenantId;
+  else if (req.query.tenantId) tenantFilter = String(req.query.tenantId);
+  if (tenantFilter) {
+    params.push(tenantFilter);
+    where.push(`tenant_id = $${params.length}`);
+  }
+  if (req.query.state) {
+    params.push(String(req.query.state));
+    where.push(`state = $${params.length}`);
+  }
+  const sql = `SELECT * FROM vms${where.length ? ` WHERE ${where.join(' AND ')}` : ''} ORDER BY created_at DESC, seq DESC`;
+  const vms = (await db.query(sql, params)).rows.map(rowToVm);
   res.json({ vms, count: vms.length });
 }));
 
@@ -142,11 +154,12 @@ app.patch('/api/vms/:id', wrap(async (req, res) => {
 // Tenants + billing
 // ---------------------------------------------------------------------------
 app.get('/api/tenants', requireAdmin, wrap(async (_req, res) => {
-  const tenants = await col('tenants').find({}).sort({ _id: 1 }).toArray();
+  const tenants = (await db.query('SELECT * FROM tenants ORDER BY id')).rows.map(rowToTenant);
   const out = [];
   for (const t of tenants) {
     const bill = await E.getBill(t._id);
-    const active = await col('vms').countDocuments({ tenantId: t._id, state: { $in: ['Running', 'Stopped'] } });
+    const activeRes = await db.query("SELECT count(*)::int AS n FROM vms WHERE tenant_id = $1 AND state IN ('Running', 'Stopped')", [t._id]);
+    const active = Number(activeRes.rows[0].n);
     out.push({ id: t._id, name: t.name, dept: t.dept, contact: t.contact, activeVms: active, billTotal: bill.total, vcpuHours: bill.usage.vcpuHours, gbHours: bill.usage.gbHours });
   }
   res.json({ tenants: out, symbol: config.params.billing.symbol });
@@ -162,12 +175,23 @@ app.get('/api/tenants/:id/bill', wrap(async (req, res) => {
 // Event log
 // ---------------------------------------------------------------------------
 app.get('/api/events', wrap(async (req, res) => {
-  const filter = {};
-  if (!isAdmin(req)) filter.tenantId = req.user.tenantId;
-  else if (req.query.tenantId) filter.tenantId = String(req.query.tenantId);
-  if (req.query.type) filter.type = String(req.query.type);
+  const where = [];
+  const params = [];
+  let tenantFilter = null;
+  if (!isAdmin(req)) tenantFilter = req.user.tenantId;
+  else if (req.query.tenantId) tenantFilter = String(req.query.tenantId);
+  if (tenantFilter) {
+    params.push(tenantFilter);
+    where.push(`tenant_id = $${params.length}`);
+  }
+  if (req.query.type) {
+    params.push(String(req.query.type));
+    where.push(`type = $${params.length}`);
+  }
   const limit = Math.min(500, Math.max(1, Number(req.query.limit) || 100));
-  const events = await col('events').find(filter).sort({ ts: -1 }).limit(limit).toArray();
+  params.push(limit);
+  const sql = `SELECT * FROM events${where.length ? ` WHERE ${where.join(' AND ')}` : ''} ORDER BY ts DESC, seq DESC LIMIT $${params.length}`;
+  const events = (await db.query(sql, params)).rows.map(rowToEvent);
   res.json({ events, count: events.length });
 }));
 
@@ -228,7 +252,8 @@ app.post('/api/ai/interpret', wrap(async (req, res) => {
 }));
 
 // ---------------------------------------------------------------------------
-// Static frontend (when served from the same origin, e.g. local dev or Render)
+// Static frontend. Used by the local Node server; on Vercel the frontend/ folder
+// is served from the CDN (vercel.json → outputDirectory) and never reaches this app.
 // ---------------------------------------------------------------------------
 const frontendDir = path.resolve(__dirname, '..', '..', 'frontend');
 if (fs.existsSync(frontendDir)) {
@@ -238,9 +263,13 @@ if (fs.existsSync(frontendDir)) {
 app.use('/api', (_req, res) => res.status(404).json({ error: 'API route not found' }));
 
 // Error handler
-app.use((err, _req, res, _next) => {
+app.use((err, _req, res, next) => {
+  if (res.headersSent) return next(err);
   if (err instanceof HttpError) return res.status(err.status).json({ error: err.message, ...err.extra });
-  if (err && err.type === 'entity.parse.failed') return res.status(400).json({ error: 'Invalid JSON body' });
+  // Malformed JSON: body-parser uses `type`, Vercel's request helpers use a 400 ApiError.
+  if (err && (err.type === 'entity.parse.failed' || err.status === 400 || err.statusCode === 400)) {
+    return res.status(400).json({ error: 'Invalid JSON body' });
+  }
   console.error('[error]', err);
   res.status(500).json({ error: 'Internal server error' });
 });

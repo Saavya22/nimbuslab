@@ -1,12 +1,15 @@
 /**
  * NimbusLab frontend runtime config.
  *
- * Local dev: leave apiBase empty — the Express backend serves this folder on the same origin.
+ * Same-origin deployment (default): leave apiBase empty.
+ *   - Local dev: the Express server (backend/src/server.js) serves this folder and
+ *     the API on http://localhost:4000.
+ *   - Vercel: the static frontend/ folder and the serverless API (/api/*, /health)
+ *     live on the same Vercel domain, so the page calls "/api/..." directly.
  *
- * Split deployment (Vercel frontend + Render backend), pick one:
- *   a) Edit apiBase below to your Render URL and redeploy, e.g.
- *        apiBase: "https://nimbuslab-api.onrender.com"   (no trailing slash), or
- *   b) Open the deployed frontend once with ?api=https://nimbuslab-api.onrender.com
+ * Optional override (e.g. a separate API deployment):
+ *   a) Edit apiBase below to the API origin (no trailing slash), or
+ *   b) Open the site once with ?api=https://your-api.example.com
  *      — the URL is remembered in localStorage, no redeploy needed.
  */
 window.NIMBUS_CONFIG = {

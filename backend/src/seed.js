@@ -1,9 +1,9 @@
 /**
  * Seed — idempotent. Creates hosts, tenants/users and default settings on first boot.
- * Safe to run on every start (upserts only what is missing, never wipes data).
+ * Safe to run on every cold start: inserts only what is missing, never wipes data.
  */
 const { config, hostIds } = require('./config');
-const { col } = require('./db');
+const db = require('./db');
 const { hashPassword } = require('./auth');
 
 const TENANTS = [
@@ -21,56 +21,55 @@ const USERS = [
   { username: 'campus-drive', password: 'lab123', role: 'tenant', tenantId: 'campus-drive', displayName: 'CampusDrive Team' },
 ];
 
-async function seed() {
-  const { hostCount, hostCores, hostRamGB, cpuOvercommit } = config.params;
+async function seedWith(t) {
+  const Q = (sql, params) => db.query(sql, params, t);
+  const { hostCores, hostRamGB, cpuOvercommit } = config.params;
+  const vcpu = Math.floor(hostCores * cpuOvercommit);
 
   // Settings singleton (placement policy persists across restarts/redeploys)
-  await col('settings').updateOne(
-    { _id: 'global' },
-    { $setOnInsert: { placementPolicy: config.params.defaultPolicy, createdAt: new Date() } },
-    { upsert: true }
+  await Q(
+    `INSERT INTO settings (id, placement_policy, created_at) VALUES ('global', $1, now())
+     ON CONFLICT (id) DO NOTHING`,
+    [config.params.defaultPolicy]
   );
 
   // Tenants
-  for (const t of TENANTS) {
-    await col('tenants').updateOne({ _id: t.id }, { $setOnInsert: { ...t, createdAt: new Date() } }, { upsert: true });
+  for (const tenant of TENANTS) {
+    await Q(
+      `INSERT INTO tenants (id, name, dept, contact, created_at) VALUES ($1, $2, $3, $4, now())
+       ON CONFLICT (id) DO NOTHING`,
+      [tenant.id, tenant.name, tenant.dept, tenant.contact]
+    );
   }
 
-  // Users
+  // Users — hash passwords only for accounts that do not exist yet
+  const existing = new Set((await Q('SELECT username FROM users')).rows.map((r) => r.username));
   for (const u of USERS) {
-    const exists = await col('users').findOne({ username: u.username });
-    if (!exists) {
-      await col('users').insertOne({
-        username: u.username,
-        passwordHash: hashPassword(u.password),
-        role: u.role,
-        tenantId: u.tenantId,
-        displayName: u.displayName,
-        createdAt: new Date(),
-      });
-    }
+    if (existing.has(u.username)) continue;
+    await Q(
+      `INSERT INTO users (id, username, password_hash, role, tenant_id, display_name, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, now())
+       ON CONFLICT (username) DO NOTHING`,
+      [`u-${u.username}`, u.username, hashPassword(u.password), u.role, u.tenantId, u.displayName]
+    );
   }
 
   // Hosts — created only if missing. Physical capacity is fixed by config.
   for (const id of hostIds()) {
-    await col('hosts').updateOne(
-      { _id: id },
-      {
-        $setOnInsert: {
-          _id: id,
-          name: id.replace('host-', 'Host '),
-          cores: hostCores,
-          ramGB: hostRamGB,
-          vcpu: Math.floor(hostCores * cpuOvercommit),
-          state: 'on',
-          createdAt: new Date(),
-        },
-      },
-      { upsert: true }
+    await Q(
+      `INSERT INTO hosts (id, name, cores, ram_gb, vcpu, state, created_at)
+       VALUES ($1, $2, $3, $4, $5, 'on', now())
+       ON CONFLICT (id) DO NOTHING`,
+      [id, id.replace('host-', 'Host '), hostCores, hostRamGB, vcpu]
     );
   }
-  // Keep virtual capacity in sync with config (e.g. if overcommit is changed for the viva).
-  await col('hosts').updateMany({}, { $set: { cores: hostCores, ramGB: hostRamGB, vcpu: Math.floor(hostCores * cpuOvercommit) } });
+  // Keep capacity in sync with config (e.g. if cores / overcommit is changed for the viva).
+  await Q('UPDATE hosts SET cores = $1, ram_gb = $2, vcpu = $3', [hostCores, hostRamGB, vcpu]);
 }
 
-module.exports = { seed, TENANTS };
+async function seed(exec = null) {
+  if (exec) return seedWith(exec);
+  return db.tx((t) => seedWith(t));
+}
+
+module.exports = { seed, TENANTS, USERS };

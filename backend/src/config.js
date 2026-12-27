@@ -64,15 +64,17 @@ const config = {
 
   runtime: {
     port: num(process.env.PORT, 4000),
-    mongoUri: process.env.MONGODB_URI || process.env.MONGO_URL || '',
-    dbName: process.env.MONGODB_DB || 'nimbuslab',
+    // Neon Postgres connection string (the Vercel ↔ Neon integration sets DATABASE_URL automatically).
+    databaseUrl: process.env.DATABASE_URL || process.env.POSTGRES_URL || process.env.NEON_DATABASE_URL || '',
     jwtSecret: process.env.JWT_SECRET || 'nimbuslab-dev-secret-change-me',
     tokenTtlSec: 60 * 60 * 12,
     rollNo: process.env.ROLL_NO || 'YOUR_ROLL_NO',
-    commit: process.env.COMMIT_SHA || process.env.RENDER_GIT_COMMIT || process.env.VERCEL_GIT_COMMIT_SHA || 'dev',
+    // Vercel sets VERCEL_GIT_COMMIT_SHA automatically for Git deployments; COMMIT_SHA overrides it if set.
+    commit: process.env.COMMIT_SHA || process.env.VERCEL_GIT_COMMIT_SHA || 'dev',
     hfToken: process.env.HF_TOKEN || '',
     hfModel: process.env.HF_MODEL || 'meta-llama/Llama-3.1-8B-Instruct',
-    useMemoryDb: process.env.USE_MEMORY_DB === 'true' || (!process.env.MONGODB_URI && process.env.NODE_ENV !== 'production'),
+    // Local dev / tests only: an embedded Postgres (PGlite) when DATABASE_URL is empty outside production.
+    useLocalDb: process.env.USE_LOCAL_DB === 'true' || process.env.USE_MEMORY_DB === 'true' || (!process.env.DATABASE_URL && process.env.NODE_ENV !== 'production'),
     corsOrigins: (process.env.CORS_ORIGINS || '*').split(',').map((s) => s.trim()),
   },
 };

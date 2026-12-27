@@ -4,8 +4,8 @@ const KEY = 'nimbus.session';
 
 /**
  * API base URL, in order of precedence:
- *   1. ?api=https://my-api.onrender.com  — remembered in localStorage, so the deployed
- *      Vercel frontend can be pointed at any backend without editing config.js.
+ *   1. ?api=https://my-api.example.com  — remembered in localStorage, so the deployed
+ *      frontend can be pointed at another API origin without editing config.js.
  *   2. localStorage "nimbus.apiBase" (set by the query parameter above).
  *   3. window.NIMBUS_CONFIG.apiBase from config.js (empty = same origin).
  */
