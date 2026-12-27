@@ -1,16 +1,15 @@
 # NimbusLab — Mini IaaS Console
 
 > Cloud Hackathon 2026 · Fundamental Cloud Computing (25VA302) · Problem 1
-
----
+Name - Saavya Singh
+> Roll no - 2500320100961 ---
 
 ## 1. Project overview
 
 | | |
 |---|---|
 | **Project name** | NimbusLab — Mini IaaS Console |
-| **Student** | **[Your Full Name]** |
-| **University roll number** | **[Your Roll Number]** |
+
 | **Problem chosen** | **Problem 1 — NimbusLab** (a mini IaaS console) |
 | **Summary (15 words)** | NimbusLab is a mini IaaS console: request, place, migrate, meter and bill simulated lab VMs. |
 
